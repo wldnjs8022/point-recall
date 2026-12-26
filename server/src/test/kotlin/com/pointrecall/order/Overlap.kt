@@ -79,10 +79,11 @@ class Overlap private constructor(private val server: TestPostgres) {
 
         /**
          * 서버를 따로 띄운다. `pg_snapshot_xmin`은 데이터베이스를 가리지 않고 서버 전체에서 도는 트랜잭션을 보므로, 다른 테스트와 함께 쓰면
-         * "멈췄다"는 답이 그만큼 늦어져 답 직후에 새는 돈을 놓칠 수 있다.
+         * "멈췄다"는 답이 그만큼 늦어져 답 직후에 새는 돈을 놓칠 수 있다. autovacuum도 같은 까닭으로 끈다. 아무 때나 끼어들어 답을 늦추므로, 가 본
+         * 순서를 똑같이 다시 갈 수 없게 된다.
          */
         private val servers: BlockingQueue<TestPostgres> by lazy {
-            LinkedBlockingQueue<TestPostgres>().also { queue -> repeat(SERVERS) { thread { queue.put(TestPostgres()) } } }
+            LinkedBlockingQueue<TestPostgres>().also { queue -> repeat(SERVERS) { thread { queue.put(TestPostgres("autovacuum=off")) } } }
         }
         private const val SERVERS = 8
 

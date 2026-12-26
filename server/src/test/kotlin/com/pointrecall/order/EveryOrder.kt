@@ -67,6 +67,7 @@ class EveryOrder(
                 val ready = walkers.indices.filter { walkers[it].ready && !walkers[it].asks }
                 if (ready.isNotEmpty()) {
                     val next = choose(path, ready)
+                    check(next in ready) { "같은 길을 다시 갔는데 앞에서와 다르다. 밖에서 끼어든 것이 있다\n${Order(path, sqls, walkers.map { it.end }, waited)}" }
                     path += next
                     sqls += walkers[next].at
                     walkers[next].step()

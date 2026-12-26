@@ -29,6 +29,8 @@ class TestPostgres(vararg settings: String) {
             it.username = server.username
             it.password = server.password
             it.maximumPoolSize = connections
+            // 연결은 쓸 때만 연다. 테스트마다 풀이 있어서 모두 미리 열어 두면 서버의 연결이 모자란다.
+            it.minimumIdle = 0
         })
     }
 

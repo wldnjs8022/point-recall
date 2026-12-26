@@ -144,6 +144,20 @@ class ApiTest @Autowired constructor(
         assertThat(limits).describedAs("긴 일을 하고 돌려준 연결도 제한이 그대로다").containsExactly("1s", "2s", "read committed")
     }
 
+    @Test
+    fun `막 넣은 명단이 커도 제때 견준다`() {
+        val people = 100_001L..130_000
+        wallets(people)
+        // autovacuum이 지급을 만들기 전에 통계를 내고 지나간 상태. PostgreSQL은 지급에서 받은 봉투가 하나도 없는 줄 안다.
+        db.sql("ANALYZE").update()
+        val plan = mapOf("title" to "큰 지급", "people" to 30_000, "total" to 30_000_000, "each" to 1_000, "perSecond" to 1, "by" to "담당")
+        val payout = post("/payouts", plan).ok(201)["id"].asLong()
+        assertThat(upload(payout, people.joinToString("\n") { "$it,1000" }).ok(201)["problems"].size()).isZero()
+        post("/payouts/$payout/rosters/1/apply", mapOf("by" to "승인")).ok(200)
+        val fixed = upload(payout, people.joinToString("\n") { "$it,${it % 2 * 1000}" }).ok(201)
+        assertThat(fixed["preview"]["give"]["people"].asInt()).isEqualTo(15_000)
+    }
+
     private fun wallets(ids: LongRange) = db.sql(
         """
         WITH w AS (INSERT INTO wallet SELECT generate_series(?::bigint, ?::bigint) RETURNING id),

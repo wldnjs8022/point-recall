@@ -9,6 +9,9 @@ import com.pointrecall.web.Rejected.Reason
 import com.pointrecall.web.won
 import java.sql.ResultSet
 import java.time.OffsetDateTime
+import org.slf4j.LoggerFactory
+import org.springframework.core.NestedExceptionUtils
+import org.springframework.dao.DataAccessException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
@@ -27,6 +30,7 @@ class Payouts(
     private val settler: Settler,
     private val holds: Holds,
 ) {
+    private val log = LoggerFactory.getLogger(javaClass)
 
     /** 지급은 멈춘 채로 태어난다. */
     fun create(title: String, plan: Plan, perSecond: Int, by: String): Long = tx.execute {
@@ -54,7 +58,10 @@ class Payouts(
                 .params(payout, no, part.map { it.wallet }.toLongArray(), part.map { it.amount }.toLongArray()).update()
         }
         no
-    }
+    }.also { analyze("roster_line") }
+
+    /** 적용할 수 있는지, 적용하면 누구에게 무슨 일이 생기는지. */
+    fun check(payout: Long, no: Int): Checked = long { Checked(no, problems(payout, no), preview(payout, no)) }
 
     /** 이 명단을 적용할 수 없는 까닭. 비어 있으면 적용할 수 있다. */
     fun problems(payout: Long, no: Int): List<Problem> {
@@ -164,6 +171,18 @@ class Payouts(
         db.sql("UPDATE roster SET approved_by = ?, applied_at = clock_timestamp() WHERE payout = ? AND no = ?")
             .params(by, payout, no).update()
         releaseLocked(payout, release, by)
+    }.also { analyze("envelope") }
+
+    /**
+     * 줄을 한꺼번에 많이 넣었으면 커밋한 다음 통계를 새로 낸다. autovacuum이 다녀가기 전까지 PostgreSQL은 그 줄들이 없는 줄 알아서, 명단 10만 줄과
+     * 봉투 10만 개를 하나하나 견주는 계획을 고른다. 통계를 못 내도 느려질 뿐 틀리지는 않으니 실패하면 넘어간다.
+     */
+    private fun analyze(table: String) {
+        try {
+            db.sql("ANALYZE $table").update()
+        } catch (e: DataAccessException) {
+            log.warn("{}의 통계를 내지 못했다: {}", table, NestedExceptionUtils.getMostSpecificCause(e).message)
+        }
     }
 
     /**

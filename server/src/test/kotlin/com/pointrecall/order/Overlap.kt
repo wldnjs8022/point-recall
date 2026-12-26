@@ -102,12 +102,12 @@ class Overlap private constructor(private val server: TestPostgres) {
 
         /**
          * 앞의 SQL에 붙여 한 걸음으로 치는 SQL. 어디에 끼어들어도 결과가 같은 것만 골랐다. 제 번호나 새 봉투처럼 커밋하기 전에는 남이 모르는 줄에
-         * 쓰는 것, 그리고 지갑이나 지급 줄을 잠근 뒤라 그사이 바뀔 수 없는 것을 읽는 것이다.
+         * 쓰는 것, 지갑이나 지급 줄을 잠근 뒤라 그사이 바뀔 수 없는 것을 읽는 것, 통계만 새로 내는 것이다.
          */
         private val QUIET = listOf(
             "FROM request WHERE", "INSERT INTO request", "FROM transfer WHERE request", "INSERT INTO envelope (wallet, due)",
             "SELECT EXISTS (SELECT 1 FROM wallet", "SELECT * FROM payout", "SELECT * FROM roster WHERE", "UPDATE roster SET",
-            "AS most", ") found ORDER BY", "SELECT coalesce(sum(remaining), 0)", "FROM hold WHERE id", "SET LOCAL",
+            "AS most", ") found ORDER BY", "SELECT coalesce(sum(remaining), 0)", "FROM hold WHERE id", "SET LOCAL", "ANALYZE",
         )
 
         fun quiet(sql: String) = QUIET.any { it in sql }

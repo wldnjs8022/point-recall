@@ -45,3 +45,6 @@ data class Preview(
 ) {
     data class Part(val people: Int, val amount: Long)
 }
+
+/** 올린 명단을 살펴본 것. [problems]가 비어 있어야 적용할 수 있다. */
+data class Checked(val no: Int, val problems: List<Problem>, val preview: Preview)

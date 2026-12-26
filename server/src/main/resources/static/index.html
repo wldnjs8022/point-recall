@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>잘못 나간 돈</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='7' width='26' height='19' rx='2' fill='%23e8c98a'/%3E%3Cpath d='M3 9l13 9 13-9' fill='none' stroke='%239a6b1f' stroke-width='2'/%3E%3Ccircle cx='24' cy='23' r='7' fill='%23d6402b'/%3E%3Crect x='20' y='21.8' width='8' height='2.4' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>잘못 나간 돈</h1>
+    <ol id="steps" class="steps" aria-label="차례">
+      <li>명단</li><li>처음 10명</li><li>지급</li><li>멈춤</li><li>되찾기</li><li>검산</li>
+    </ol>
+  </header>
+
+  <main>
+    <section class="desk" aria-label="지급을 맡은 사람의 화면">
+      <p class="event"><b>첫 구매 고객 1만 원</b> <span id="event"></span></p>
+      <p class="label" id="big-label">받은 사람들이 이미 쓴 돈</p>
+      <p class="big" id="big"><output id="number">0</output><span id="unit">원</span></p>
+      <div class="bar" id="bar" role="img"></div>
+      <ul class="legend" id="legend"></ul>
+      <div class="next">
+        <div id="say" class="say"></div>
+        <div class="buttons">
+          <button type="button" id="go" class="primary"></button>
+          <button type="button" id="other"></button>
+        </div>
+      </div>
+    </section>
+
+    <section class="wallet" aria-label="받은 사람 가운데 한 명의 화면">
+      <div class="who"><b>민지의 지갑</b><span id="usable"></span></div>
+      <div id="envelopes" class="envelopes"></div>
+      <div class="buttons">
+        <button type="button" data-pay="5000">5,000원 결제</button>
+        <button type="button" data-pay="1000">1,000원 결제</button>
+        <button type="button" id="undo" disabled>방금 산 것 취소</button>
+        <button type="button" id="repay" hidden></button>
+      </div>
+      <p id="answer" class="answer" aria-live="polite"></p>
+    </section>
+
+    <section class="list" aria-labelledby="deeds-title">
+      <h2 id="deeds-title">다른 손님들은 계속 사고 보냅니다</h2>
+      <ol id="deeds" class="deeds"></ol>
+    </section>
+
+    <section class="list" aria-labelledby="events-title">
+      <h2 id="events-title">누가 언제 무엇을 했나</h2>
+      <ol id="events" class="events"></ol>
+    </section>
+  </main>
+</body>
+</html>

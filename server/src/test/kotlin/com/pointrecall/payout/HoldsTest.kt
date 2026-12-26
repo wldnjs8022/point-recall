@@ -38,8 +38,7 @@ class HoldsTest {
         }
 
         // 기다리던 서버가 죽었어도 다른 서버가 이어서 확인한다.
-        bank.holds.confirmLeft()
-        assertThat(bank.holds.active(payout).single().quietAt).isNotNull()
+        assertConfirmedLater(payout)
     }
 
     @Test
@@ -47,9 +46,7 @@ class HoldsTest {
         bank.wallets.create(listOf(3), 0)
         val payout = bank.paid(3L to 1_000)
         bank.db.sql("INSERT INTO hold (payout, reason, placed_by) VALUES (?, '넣고 죽었다', '담당')").param(payout).update()
-
-        bank.holds.confirmLeft()
-        assertThat(bank.holds.active(payout).single().quietAt).isNotNull()
+        assertConfirmedLater(payout)
     }
 
     @Test
@@ -70,6 +67,13 @@ class HoldsTest {
     @Test
     fun `없는 지급은 멈출 수 없다`() {
         assertThat(assertThrows<Rejected> { bank.holds.place(999_999, "없다", "담당") }.reason).isEqualTo(Reason.NOT_FOUND)
+    }
+
+    /** 서버가 1초마다 하는 일을 대신 되풀이한다. 번호표는 같은 PostgreSQL에서 도는 모든 트랜잭션을 기다리므로, 함께 도는 다른 테스트가 있으면 한 번에 안 될 수 있다. */
+    private fun assertConfirmedLater(payout: Long) {
+        val confirmed = generateSequence { bank.holds.confirmLeft().also { Thread.sleep(20) } }.take(500)
+            .any { bank.holds.active(payout).single().quietAt != null }
+        assertThat(confirmed).isTrue()
     }
 
     private companion object {

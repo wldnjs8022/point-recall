@@ -19,7 +19,6 @@ import org.springframework.web.bind.annotation.RestController
 class PayoutController(private val payouts: Payouts, private val holds: Holds, private val reader: PayoutReader) {
 
     data class NewPayout(val title: String, val people: Int, val total: Long, val each: Long, val perSecond: Int, val by: String)
-    data class Checked(val no: Int, val problems: List<Problem>, val preview: Preview)
 
     /** @property holds 화면에서 본 멈춤. 이것만 푼다 */
     data class Approval(val by: String, val holds: Set<Long> = emptySet(), val knowsOverlap: Boolean = false)
@@ -46,10 +45,10 @@ class PayoutController(private val payouts: Payouts, private val holds: Holds, p
     @PostMapping("/{payout}/rosters", consumes = ["text/csv"])
     @ResponseStatus(HttpStatus.CREATED)
     fun upload(@PathVariable payout: Long, @RequestParam by: String, @RequestBody csv: String): Checked =
-        check(payout, payouts.upload(payout, lines(csv), by))
+        payouts.check(payout, payouts.upload(payout, lines(csv), by))
 
     @GetMapping("/{payout}/rosters/{no}")
-    fun check(@PathVariable payout: Long, @PathVariable no: Int) = Checked(no, payouts.problems(payout, no), payouts.preview(payout, no))
+    fun check(@PathVariable payout: Long, @PathVariable no: Int): Checked = payouts.check(payout, no)
 
     @PostMapping("/{payout}/rosters/{no}/apply")
     fun apply(@PathVariable payout: Long, @PathVariable no: Int, @RequestBody body: Approval): PayoutView {

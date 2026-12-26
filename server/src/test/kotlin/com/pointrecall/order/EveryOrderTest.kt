@@ -43,6 +43,24 @@ class EveryOrderTest {
     }
 
     @Test
+    fun `앞의 일이 잠금을 천천히 풀어도 기다리던 일이 나설 수 있는 순서를 빠뜨리지 않는다`() {
+        val orders = everyOrder.run { n ->
+            val wallet = 500 + n
+            database.send("INSERT INTO wallet VALUES ($wallet)")
+            val lock = "SELECT FROM wallet WHERE id = $wallet FOR UPDATE"
+            listOf(
+                { db -> db.transaction(lock) },
+                // 커밋하는 데 50밀리초가 걸린다. 앞의 일은 그동안 아직 기다리는 것으로 보인다.
+                { db -> db.transaction(lock, "SELECT pg_sleep(0.05); COMMIT", "SELECT 1") },
+            )
+        }
+        // A는 [잠그기, 커밋], B는 [잠그기, 커밋, 읽기, 커밋]이다. A가 먼저 잠그면 2가지다. B가 먼저 잠그면, 커밋하기 전에 A가 와서 기다리는
+        // 것이 3가지고 커밋한 뒤에 오는 것이 6가지다.
+        assertThat(orders).hasSize(11)
+        assertThat(orders.count { it.waited }).isEqualTo(4)
+    }
+
+    @Test
     fun `엇갈려 잠그면 교착을 찾아낸다`() {
         val orders = everyOrder.run { n ->
             val (one, two) = 1_000 + n * 2 to 1_001 + n * 2
@@ -50,9 +68,12 @@ class EveryOrderTest {
             fun lock(wallet: Int) = "SELECT FROM wallet WHERE id = $wallet FOR UPDATE"
             listOf({ db -> db.transaction(lock(one), lock(two)) }, { db -> db.transaction(lock(two), lock(one)) })
         }
-        val deadlocks = orders.filter { order -> order.ends.any { it?.message.orEmpty().contains("deadlock") } }
-        assertThat(deadlocks).isNotEmpty()
-        assertThat(orders - deadlocks.toSet()).isNotEmpty()
+        // 한쪽이 둘 다 잠근 다음에 다른 쪽이 오면 끝까지 간다. 먼저 하는 쪽이 둘, 다른 쪽이 오는 때가 커밋하기 전과 뒤로 둘이라 4가지다.
+        // 하나씩 잠갔으면 교착이다. 하나씩 잠그는 차례가 둘, 서로 기다리게 되는 차례가 둘, 끊긴 쪽의 롤백과 남은 쪽의 커밋이 끼는 차례가 둘이다.
+        val (deadlocks, fine) = orders.partition { order -> order.ends.any { it?.message.orEmpty().contains("deadlock") } }
+        assertThat(fine).hasSize(4)
+        assertThat(deadlocks).hasSize(8)
+        assertThat(deadlocks).describedAs("늘 번호가 앞선 일이 끊긴다").allMatch { it.ends[0] != null && it.ends[1] == null }
     }
 
     private fun DataSource.send(sql: String) = connection.use { it.prepareStatement(sql).use { query -> query.execute() } }

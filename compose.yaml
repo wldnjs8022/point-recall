@@ -8,7 +8,7 @@ x-app: &app
   image: point-recall
   environment:
     SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/recall
-    # 컨테이너 밖으로는 proxy만 열려 있다.
+    # 이 포트를 컨테이너 밖으로 열지는 않는다. 밖에서는 proxy로만 닿는다.
     SERVER_ADDRESS: 0.0.0.0
     # 시연용 손님들과 10만 명의 지갑
     RECALL_DEMO: "true"
@@ -17,7 +17,7 @@ x-app: &app
     db:
       condition: service_healthy
   healthcheck:
-    test: curl -fs http://localhost:8100/actuator/health
+    test: wget -qO /dev/null http://127.0.0.1:8100/actuator/health
     interval: 2s
     timeout: 2s
     start_period: 60s
@@ -26,8 +26,8 @@ x-app: &app
 services:
   db:
     image: postgres:18.4
-    # 커밋한 때를 남긴다. "멈췄다"고 답한 뒤에 커밋한 돈이 없는지를 이것으로 검산한다(V2__audit.sql의 leak).
-    command: postgres -c track_commit_timestamp=on
+    # 대사는 큰 표를 여러 프로세스가 나눠 읽느라 공유 메모리를 쓴다. Docker가 처음에 주는 64MB로는 봉투 백만 개에서 셋이 겹치면 모자랐다.
+    shm_size: 256mb
     environment:
       POSTGRES_DB: recall
       POSTGRES_USER: recall

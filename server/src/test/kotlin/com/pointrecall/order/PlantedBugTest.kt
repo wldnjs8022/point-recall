@@ -79,6 +79,15 @@ enum class Bug(
         "멈춤을 커밋하기 전에 하던 일을 찾는다", LEAK, Setting.FLOWING, listOf(Work.PAY, Work.HOLD),
         bank = { Bank(it, holds = ::EarlyLook) },
     ),
+    EARLY_SEARCH(
+        "다른 서버가 남긴 멈춤을 이어서 확인할 때 하던 일부터 찾는다", LEAK, Setting.FLOWING, listOf(Work.PAY, Work.HOLD, Work.CONFIRM),
+        bank = { Bank(it, holds = ::EarlySearch) },
+    ),
+    EARLY_GIVE(
+        "일꾼이 '시작 전'을 멈춤으로 치지 않는다", LEAK, Setting.NOT_STARTED, listOf(Work.GIVE, Work.PAY),
+        mapOf("SELECT EXISTS (SELECT 1 FROM hold WHERE payout = ? AND released_at IS NULL)" to
+            "SELECT EXISTS (SELECT 1 FROM hold WHERE payout = ? AND released_at IS NULL AND NOT birth)"),
+    ),
     EARLY_CHECK(
         "쓸 봉투를 먼저 고르고 지갑을 잠근다", LEAK, Setting.FLOWING, listOf(Work.PAY, Work.HOLD),
         bank = { Bank(it, ledger = ::EarlyCheck) },
@@ -95,8 +104,15 @@ enum class Bug(
         bank = { Bank(Isolated(it, Connection.TRANSACTION_REPEATABLE_READ)) },
     ),
     SERIALIZABLE(
-        "격리 수준을 SERIALIZABLE로 높인다", LEAK, Setting.NOT_STARTED, listOf(Work.SAMPLE, Work.HOLD),
-        bank = { Bank(Isolated(it, Connection.TRANSACTION_SERIALIZABLE)) },
+        "격리 수준을 SERIALIZABLE로 높이고 지갑이 있는지 먼저 읽는다", LEAK, Setting.FLOWING, listOf(Work.PAY, Work.HOLD),
+        bank = { Bank(Isolated(it, Connection.TRANSACTION_SERIALIZABLE), ledger = ::EarlyRead) },
+    ),
+    WHOLE_WALLET(
+        "멈춘 지급에서 돈을 받은 사람의 지갑을 통째로 얼린다", "제 돈으로 낼 수 있는데 거절했다", Setting.FLOWING, listOf(Work.PAY, Work.HOLD),
+        mapOf(
+            "AND NOT EXISTS (SELECT 1 FROM hold h WHERE h.payout = e.payout AND h.released_at IS NULL)" to
+                "AND NOT EXISTS (SELECT 1 FROM envelope x JOIN hold h ON h.payout = x.payout AND h.released_at IS NULL WHERE x.wallet = e.wallet)",
+        ),
     ),
     RELEASE_ALL(
         "화면에서 보지 못한 멈춤까지 푼다", "아무도 보지 않은 멈춤이 풀렸다", Setting.ON_HOLD, listOf(Work.RELEASE, Work.HOLD),
@@ -110,12 +126,20 @@ enum class Bug(
         "되찾을 때 지갑을 잠그지 않는다", "envelope_remaining_check", Setting.TAKING_BACK, listOf(Work.TAKE, Work.TAKE),
         mapOf("FOR NO KEY UPDATE SKIP LOCKED" to ""),
     ),
+    STRONG_LOCK(
+        "지갑을 FOR UPDATE로 잠근다", "deadlock detected", Setting.FLOWING, listOf(Work.SEND, Work.RECEIVE),
+        mapOf("FROM wallet WHERE id = ? FOR NO KEY UPDATE" to "FROM wallet WHERE id = ? FOR UPDATE"),
+    ),
     LOCKED_RECEIVER(
         "송금할 때 받는 사람의 지갑도 잠근다", "deadlock detected", Setting.FLOWING, listOf(Work.SEND, Work.RECEIVE),
         mapOf(
             "INSERT INTO envelope (wallet, due) VALUES (?, ?)" to
                 "WITH w AS (SELECT id FROM wallet WHERE id = ? FOR NO KEY UPDATE) INSERT INTO envelope (wallet, due) SELECT id, ? FROM w",
         ),
+    ),
+    WRONG_RECEIVER(
+        "송금한 돈을 다른 사람에게 넣는다", "처음부터 맞게 줬으면", Setting.FLOWING, listOf(Work.SEND, Work.PAY),
+        mapOf("INSERT INTO envelope (wallet, due) VALUES (?, ?)" to "INSERT INTO envelope (wallet, due) VALUES (? + 1, ?)"),
     ),
     UNWRITTEN(
         "봉투만 고치고 원장에 적지 않는다", "원장은", Setting.TAKING_BACK, listOf(Work.PAY, Work.TAKE),
@@ -137,6 +161,14 @@ private class Isolated(target: DataSource, private val level: Int) : DelegatingD
     override fun getConnection(): Connection = super.getConnection().also { it.transactionIsolation = level }
 }
 
+/** 지갑이 있는지 읽어 보고 잠근다. READ COMMITTED에서는 괜찮지만, 더 높으면 읽은 때의 모습을 끝까지 봐서 그 뒤에 걸린 멈춤을 놓친다. */
+private class EarlyRead(private val db: JdbcClient) : Ledger(db) {
+    override fun lock(wallet: Long): LockedWallet? {
+        val exists = db.sql("SELECT count(*) FROM wallet WHERE id = ?").param(wallet).query(Int::class.java).single() == 1
+        return if (exists) super.lock(wallet) else null
+    }
+}
+
 /** 잠그기 전에 본 봉투를 그대로 쓴다. 보고 나서 잠그기까지 사이에 "멈췄다"는 답이 나간 것을 놓친다. */
 private class EarlyCheck(db: JdbcClient) : Ledger(db) {
     private val chosen = ThreadLocal<List<Envelope>>()
@@ -149,19 +181,34 @@ private class EarlyCheck(db: JdbcClient) : Ledger(db) {
     override fun usable(wallet: LockedWallet): List<Envelope> = chosen.get()
 }
 
+/** 하던 일이 끝나기를 기다렸다가 남은 멈춤에 모두 적는다. 찾은 다음에 시작한 결제가 있는데 그 뒤에 걸린 멈춤에도 "멈췄다"고 적는다. */
+private class EarlySearch(private val db: JdbcClient, dataSource: DataSource, @Suppress("UNUSED_PARAMETER") tx: TransactionTemplate) : Holds(db, dataSource) {
+    override fun confirmLeft() {
+        db.awaitEnd(db.movers())
+        db.sql("UPDATE hold SET quiet_at = clock_timestamp(), quiet_snapshot = pg_current_snapshot() WHERE quiet_at IS NULL AND released_at IS NULL").update()
+    }
+}
+
 /** 멈춤을 넣는 트랜잭션 안에서 하던 일을 찾는다. 찾고 나서 커밋하기까지 사이에 시작한 결제를 놓친다. */
-private class EarlyLook(private val db: JdbcClient, private val tx: TransactionTemplate) : Holds(db) {
+private class EarlyLook(private val db: JdbcClient, dataSource: DataSource, private val tx: TransactionTemplate) : Holds(db, dataSource) {
     override fun place(payout: Long, reason: String, by: String, wait: Duration): Hold {
         val (id, movers) = tx.execute {
-            db.sql("INSERT INTO hold (payout, reason, placed_by) VALUES (?, ?, ?) RETURNING id").params(payout, reason, by).query(Long::class.java).single() to
-                db.sql("SELECT virtualtransaction FROM pg_locks WHERE $ON_WALLET").query { row, _ -> row.getString(1) }.list()
+            db.sql("INSERT INTO hold (payout, reason, placed_by) VALUES (?, ?, ?) RETURNING id").params(payout, reason, by).query(Long::class.java).single() to db.movers()
         }
-        while (db.sql("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE virtualtransaction = ANY (?) AND $ON_WALLET)")
-                .param(movers.toTypedArray()).query(Boolean::class.java).single()
-        ) {
-            Thread.sleep(2)
-        }
-        db.sql("UPDATE hold SET quiet_at = clock_timestamp() WHERE id = ?").param(id).update()
+        db.awaitEnd(movers)
+        db.sql("UPDATE hold SET quiet_at = clock_timestamp(), quiet_snapshot = pg_current_snapshot() WHERE id = ?").param(id).update()
         return all(payout).single { it.id == id }
+    }
+}
+
+/** 지금 지갑을 잠그고 있는 트랜잭션 */
+private fun JdbcClient.movers(): List<String> =
+    sql("SELECT virtualtransaction FROM pg_locks WHERE ${Holds.ON_WALLET}").query { row, _ -> row.getString(1) }.list()
+
+private fun JdbcClient.awaitEnd(movers: List<String>) {
+    while (sql("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE virtualtransaction = ANY (?) AND ${Holds.ON_WALLET})")
+            .param(movers.toTypedArray()).query(Boolean::class.java).single()
+    ) {
+        Thread.sleep(2)
     }
 }

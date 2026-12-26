@@ -30,7 +30,9 @@ class WalletReader(private val db: JdbcClient) {
             SELECT e.payout, p.title, sum(e.remaining) AS remaining, sum(greatest(e.debt - e.repaid, 0)) AS owed, sum(e.taken) AS taken,
                    sum(least(e.remaining, e.keep)) FILTER (WHERE NOT EXISTS (
                        SELECT 1 FROM hold h WHERE h.payout = e.payout AND h.released_at IS NULL)) AS usable
-            FROM wallet w LEFT JOIN envelope e ON e.wallet = w.id LEFT JOIN payout p ON p.id = e.payout
+            FROM wallet w
+            LEFT JOIN envelope e ON e.wallet = w.id AND (e.remaining > 0 OR e.taken > 0 OR e.debt > e.repaid)
+            LEFT JOIN payout p ON p.id = e.payout
             WHERE w.id = ?
             GROUP BY e.payout, p.title ORDER BY e.payout DESC NULLS LAST
             """

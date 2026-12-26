@@ -16,21 +16,20 @@ class Scene(val n: Int, val me: Long, val friend: Long, val late: Long, val payo
 /** 어떤 상태에서 어떤 일들이 겹칠 수 있나. */
 enum class Setting(val title: String, val prepare: Stage.() -> Unit, val works: List<Work>) {
     NOT_STARTED("시작 전", { notStarted() },
-        listOf(Work.SAMPLE, Work.PAY, Work.HOLD, Work.RELEASE, Work.CORRECT, Work.HOLD_AND_APPLY)),
+        listOf(Work.SAMPLE, Work.GIVE, Work.PAY, Work.HOLD, Work.RELEASE, Work.CORRECT, Work.HOLD_AND_APPLY)),
     FLOWING("주는 중", { flowing() },
         listOf(Work.PAY, Work.PAY_AGAIN, Work.SEND, Work.RECEIVE, Work.CANCEL, Work.GIVE, Work.HOLD, Work.CORRECT, Work.HOLD_AND_APPLY)),
     TAKING_BACK("되찾는 중", { takingBack() },
         listOf(Work.PAY, Work.SEND, Work.CANCEL, Work.REPAY, Work.GIVE, Work.TAKE, Work.HOLD, Work.CORRECT, Work.HOLD_AND_APPLY)),
-    REPAID("갚은 뒤", { repaid() }, listOf(Work.PAY, Work.CANCEL, Work.TAKE, Work.HOLD, Work.CORRECT)),
+    REPAID("갚은 뒤", { repaid() }, listOf(Work.PAY, Work.CANCEL, Work.GIVE, Work.TAKE, Work.HOLD, Work.CORRECT)),
     ON_HOLD("멈춰 있는 동안", { onHold() },
-        listOf(Work.PAY, Work.CANCEL, Work.TAKE, Work.HOLD, Work.RELEASE, Work.APPLY, Work.CORRECT)),
+        listOf(Work.PAY, Work.CANCEL, Work.GIVE, Work.TAKE, Work.HOLD, Work.RELEASE, Work.APPLY, Work.CORRECT)),
 }
 
 /** 겹칠 일. [Bank]는 SQL마다 세우는 연결 위에 있고, [tag]는 같은 일끼리 겹칠 때 둘을 가른다. */
 enum class Work(val title: String, val run: Bank.(Scene, tag: String) -> Unit) {
     PAY("결제", { scene, tag -> wallets.pay("결제-$tag", scene.me, 6_000) }),
     PAY_AGAIN("같은 번호로 결제", { scene, _ -> wallets.pay("같은 결제-${scene.n}", scene.me, 6_000) }),
-    PAY_TOO_MUCH("모자란 결제", { scene, tag -> wallets.pay("많이-$tag", scene.me, 60_000) }),
     SEND("송금", { scene, tag -> wallets.send("송금-$tag", scene.me, scene.friend, 6_000) }),
     RECEIVE("송금 받기", { scene, tag -> wallets.send("받기-$tag", scene.friend, scene.me, 6_000) }),
     CANCEL("취소", { scene, tag -> wallets.cancel("취소-$tag", "산 것-${scene.n}") }),
@@ -39,6 +38,7 @@ enum class Work(val title: String, val run: Bank.(Scene, tag: String) -> Unit) {
     GIVE("주기", { scene, _ -> settler.step(scene.payout, Unsettled.SHORT) }),
     TAKE("되찾기", { scene, _ -> settler.step(scene.payout, Unsettled.OVER) }),
     HOLD("멈춤", { scene, _ -> holds.place(scene.payout, UNSEEN, "담당") }),
+    CONFIRM("남은 멈춤 확인", { _, _ -> holds.confirmLeft() }),
     RELEASE("풀기", { scene, _ -> payouts.release(scene.payout, setOf(scene.hold), "승인") }),
     APPLY("명단 적용", { scene, _ -> payouts.apply(scene.payout, scene.next, "승인", setOf(scene.hold)) }),
     HOLD_AND_APPLY("멈추고 명단 적용", { scene, _ ->
@@ -46,6 +46,16 @@ enum class Work(val title: String, val run: Bank.(Scene, tag: String) -> Unit) {
         payouts.apply(scene.payout, scene.next, "승인", setOf(hold.id))
     }),
     CORRECT("한 사람 고치기", { scene, tag -> payouts.correct(scene.payout, scene.me, if (tag.endsWith("0")) 1_000 else 8_000, "문의", "상담") });
+
+    /** 돈을 내는 사람 */
+    val payer get() = if (this == RECEIVE) Stage.FRIEND else Stage.ME
+
+    /** 그 사람의 지갑에서 나가는 돈 */
+    val spends get() = when (this) {
+        PAY, PAY_AGAIN, SEND, RECEIVE -> 6_000L
+        REPAY -> 2_000L
+        else -> 0L
+    }
 
     companion object {
         /** [HOLD]가 거는 멈춤의 까닭. 다른 어떤 일도 이 멈춤을 보고 풀지 않는다. */
@@ -64,7 +74,7 @@ class Stage(private val bank: Bank) {
 
     /** 셋은 제 돈이 10,000원씩 있다. 저마다 10,000원씩 받을 지급이 승인됐지만 아직 아무도 받지 않았다. */
     fun notStarted() {
-        bank.wallets.create(listOf(ME, FRIEND, LATE), 10_000)
+        bank.people(listOf(ME, FRIEND, LATE), 10_000)
         payout = bank.applied(ME to 10_000, FRIEND to 10_000, LATE to 10_000)
         hold = bank.holds.active(payout).single().id
         next = upload(mine = 1_000)
@@ -112,6 +122,9 @@ class Stage(private val bank: Bank) {
         const val ME = 1L
         const val FRIEND = 2L
         const val LATE = 3L
+
+        /** 나와 친구가 어떤 상태에서든 적어도 이만큼은 갖고 있는 제 돈. 이 안에서 쓰는 것은 지급이 멈춰 있어도 거절당하면 안 된다. */
+        const val OWN = 8_000L
     }
 }
 
@@ -148,8 +161,6 @@ class Scenes(private val bank: Bank, setting: Setting) {
                 when {
                     column in shifted -> "$column + n * $GAP"
                     "$table.$column" in KEYS -> "regexp_replace($column, '0\$', n::text)"
-                    // 원장을 베낀 때보다 뒤여야 한다. 아니면 베낀 돈이 멈춘 뒤에 움직인 돈으로 보인다.
-                    column == "quiet_at" -> "clock_timestamp()"
                     else -> column
                 }
             }

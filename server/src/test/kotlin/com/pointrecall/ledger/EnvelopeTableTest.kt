@@ -39,7 +39,7 @@ class EnvelopeTableTest {
 
     @Test
     fun `가진 것보다 많이 꺼내면 DB가 막는다`() {
-        bank.wallets.create(listOf(100_001), 500)
+        bank.people(listOf(100_001), 500)
         val envelope = bank.envelopes(100_001).single().id
 
         assertThatThrownBy { bank.ledger.post(null, listOf(Move(Move.Kind.PAY, envelope, null, 501))) }
@@ -50,7 +50,7 @@ class EnvelopeTableTest {
 
     @Test
     fun `원장은 고치거나 지울 수 없다`() {
-        bank.wallets.create(listOf(100_002), 500)
+        bank.people(listOf(100_002), 500)
         for (sql in listOf("UPDATE transfer SET amount = 1", "DELETE FROM transfer", "TRUNCATE transfer")) {
             assertThatThrownBy { bank.db.sql(sql).update() }.hasMessageContaining("원장은 고치거나 지울 수 없다")
         }

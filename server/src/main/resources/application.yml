@@ -9,6 +9,7 @@ spring:
     name: point-recall
   threads:
     virtual:
+      # 결제 수백 개가 DB 연결을 기다리느라 톰캣의 스레드를 다 쥐면 멈춤은 이 코드에 닿지도 못한다. 가상 스레드는 모자라지 않는다.
       enabled: true
   datasource:
     url: jdbc:postgresql://localhost:5435/recall
@@ -18,15 +19,17 @@ spring:
       maximum-pool-size: 20
       # 빈 연결을 이만큼(밀리초) 기다려도 없으면 503으로 답한다.
       connection-timeout: 1000
-      # 멈춤의 약속은 문장마다 새로 읽는 READ COMMITTED에서만 지켜진다(docs/design.md 5번). DB의 기본값에 맡기지 않는다.
-      transaction-isolation: TRANSACTION_READ_COMMITTED
       data-source-properties:
-        # 굳어 버린 서버가 지갑을 쥐고 있지 못하게 한다. 멈춤도 처리 중이던 일을 길어야 이만큼 기다린다.
-        options: -c lock_timeout=1s -c transaction_timeout=2s
+        # 시간 제한은 굳어 버린 서버가 지갑을 쥐고 있지 못하게 한다. 멈춤도 처리 중이던 결제를 길어야 2초 기다린다.
+        # 격리 수준은 READ COMMITTED여야 한다(docs/design.md 5번). 서버가 도는 동안 누가 DB의 기본값을 바꿔도 따르지 않게 연결마다 정한다.
+        options: -c lock_timeout=1s -c transaction_timeout=2s -c default_transaction_isolation=read\ committed
         connectTimeout: 3
         socketTimeout: 60
   jackson:
     default-property-inclusion: non_null
+    deserialization:
+      # 1.9원을 말없이 1원으로 읽지 않고 거절한다.
+      accept-float-as-int: false
   flyway:
     # 테이블을 바꾸는 일에는 위의 제한 시간을 걸지 않는다. 사용자를 따로 적어 두면 연결 풀을 쓰지 않고 새로 연결한다.
     user: ${spring.datasource.username}

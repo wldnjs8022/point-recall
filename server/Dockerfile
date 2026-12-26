@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM eclipse-temurin:21-jdk AS build
+FROM eclipse-temurin:25-jdk AS build
 WORKDIR /src
 COPY gradlew settings.gradle.kts build.gradle.kts ./
 COPY gradle gradle
@@ -7,7 +7,7 @@ COPY src/main src/main
 # 내려받은 Gradle과 라이브러리는 이미지에 남기지 않고 다음 빌드에서 다시 쓴다.
 RUN --mount=type=cache,target=/root/.gradle ./gradlew --no-daemon --console=plain bootJar
 
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:25-jre-alpine
 WORKDIR /app
 COPY --from=build /src/build/libs/point-recall-*.jar app.jar
 USER 1000

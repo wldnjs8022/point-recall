@@ -20,14 +20,14 @@
     <section class="desk" aria-label="지급을 맡은 사람의 화면">
       <p class="event"><b>첫 구매 고객 1만 원</b> <span id="event"></span></p>
       <p class="label" id="big-label">받은 사람들이 이미 쓴 돈</p>
-      <p class="big" id="big"><output id="number">0</output><span id="unit">원</span></p>
+      <p class="big" id="big"><output id="number">–</output><span id="unit">원</span></p>
       <div class="bar" id="bar" role="img"></div>
       <ul class="legend" id="legend"></ul>
       <div class="next">
-        <div id="say" class="say"></div>
+        <div id="say" class="say" tabindex="-1"></div>
         <div class="buttons">
-          <button type="button" id="go" class="primary"></button>
-          <button type="button" id="other"></button>
+          <button type="button" id="go" class="primary" hidden></button>
+          <button type="button" id="other" hidden></button>
         </div>
       </div>
     </section>

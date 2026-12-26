@@ -4,7 +4,6 @@ import com.pointrecall.Bank
 import com.pointrecall.web.Rejected
 import java.io.File
 import java.lang.management.ManagementFactory
-import java.time.OffsetDateTime
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.random.Random
@@ -36,7 +35,41 @@ class Results(name: String, vararg columns: String) {
 
 fun ms(nanos: Long): Double = nanos / 1e6
 
-fun Bank.clock(): OffsetDateTime = db.sql("SELECT clock_timestamp()").query(OffsetDateTime::class.java).single()
+/**
+ * 어느 순간에 이미 끝나 있던 트랜잭션들(pg_current_snapshot). 시각 대신 이것으로 앞뒤를 가른다. 커밋은 시각을 적고 나서도 한참 뒤에 끝나기도 하고,
+ * Docker의 시계는 뒤로 가기도 한다.
+ */
+class Moment(bank: Bank) {
+    private val text = bank.db.sql("SELECT pg_current_snapshot()::text").query(String::class.java).single()
+    private val ended = text.substringBefore(':').toLong()
+    private val unborn = text.split(':')[1].toLong()
+    private val running = text.substringAfterLast(':').split(',').filter { it.isNotEmpty() }.map { it.toLong() }.toSet()
+
+    /** [xact]가 이때 이미 끝나 있었나. */
+    operator fun contains(xact: Long) = xact < ended || xact < unborn && xact !in running
+
+    override fun toString() = text
+}
+
+/** [payout]에서 받은 사람이 [people]명이 되기를 기다린다. 정한 시간만큼 쉬면, 느린 컴퓨터에서는 아직 받지 못한 사람이 손님으로 온다. */
+fun Bank.awaitReceived(payout: Long, people: Int) {
+    while (received(payout) < people) Thread.sleep(5)
+}
+
+fun Bank.received(payout: Long): Int =
+    db.sql("SELECT count(*) FROM envelope WHERE payout = ? AND given > 0").param(payout).query(Int::class.java).single()
+
+/** [payout]의 봉투에서 [since] 뒤에 움직인 돈. */
+fun Bank.moved(payout: Long, since: Moment): List<Moved> =
+    db.sql(
+        """
+        SELECT t.kind, t.amount, t.xact::text::bigint AS xact FROM transfer t JOIN envelope e ON e.id = coalesce(t.dst, t.src) AND e.payout = ?
+        WHERE NOT pg_visible_in_snapshot(t.xact, ?::pg_snapshot)
+        """
+    ).params(payout, since.toString()).query { row, _ -> Moved(row.getString("kind"), row.getLong("amount"), row.getLong("xact")) }.list()
+
+/** @property xact 이 돈을 움직인 트랜잭션 */
+class Moved(val kind: String, val amount: Long, val xact: Long)
 
 /** 쉬지 않고 결제하는 사람들. 스레드마다 하나를 끝내면 바로 다음 사람이 산다. */
 class Crowd(private val bank: Bank, private val name: String, private val people: LongRange, threads: Int, private val amount: Long = 1_000) : AutoCloseable {

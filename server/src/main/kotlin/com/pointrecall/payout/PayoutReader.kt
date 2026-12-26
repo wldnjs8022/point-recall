@@ -17,7 +17,6 @@ import org.springframework.stereotype.Component
  * @property owed 잘못 준 돈 가운데 이미 써서 갚아야 할 돈
  * @property owing 갚을 돈이 있는 사람
  * @property unsettled 봉투를 아직 맞추지 못한 사람
- * @property leaked "멈췄다"고 답한 뒤에 움직인 돈. 0이 아니면 약속이 깨진 것이다
  * @property holds 풀리지 않은 멈춤
  */
 data class PayoutView(
@@ -34,7 +33,6 @@ data class PayoutView(
     val owed: Long,
     val owing: Int,
     val unsettled: Int,
-    val leaked: Long,
     val holds: List<Hold>,
     val rosters: List<Roster>,
     val events: List<Event>,
@@ -59,27 +57,28 @@ class PayoutReader(private val db: JdbcClient, private val payouts: Payouts, pri
                    coalesce(sum(given - due) FILTER (WHERE given > due), 0) AS wrong,
                    coalesce(sum(taken), 0) AS taken, coalesce(sum(repaid), 0) AS repaid,
                    coalesce(sum(debt - repaid) FILTER (WHERE debt > repaid), 0) AS owed, count(*) FILTER (WHERE debt > repaid) AS owing,
-                   count(*) FILTER (WHERE remaining <> keep OR repaid > debt) AS unsettled,
-                   (SELECT coalesce(sum(amount), 0) FROM leak WHERE payout = :id) AS leaked
-            FROM envelope WHERE payout = :id
+                   count(*) FILTER (WHERE remaining <> keep OR repaid > debt) AS unsettled
+            FROM envelope WHERE payout = ?
             """
-        ).param("id", id).query { row, _ ->
+        ).param(id).query { row, _ ->
             PayoutView(
                 id, payout.title, payout.plan,
                 people = row.getInt("people"), received = row.getInt("received"),
                 given = row.getLong("given"), gone = row.getLong("gone"),
                 wrong = row.getLong("wrong"), taken = row.getLong("taken"), repaid = row.getLong("repaid"),
                 owed = row.getLong("owed"), owing = row.getInt("owing"),
-                unsettled = row.getInt("unsettled"), leaked = row.getLong("leaked"),
+                unsettled = row.getInt("unsettled"),
                 holds.filter { it.releasedAt == null }, rosters, events(payout, rosters, holds),
             )
         }.single()
     }
 
     /** 갚을 돈이 있는 사람. 회사가 연락해야 할 명단이다. */
-    fun owing(id: Long): List<Line> =
-        db.sql("SELECT wallet, debt - repaid AS owed FROM envelope WHERE payout = ? AND debt > repaid ORDER BY wallet").param(id)
+    fun owing(id: Long): List<Line> {
+        payouts.find(id)
+        return db.sql("SELECT wallet, debt - repaid AS owed FROM envelope WHERE payout = ? AND debt > repaid ORDER BY wallet").param(id)
             .query { row, _ -> Line(row.getLong("wallet"), row.getLong("owed")) }.list()
+    }
 
     /** 누가 언제 무엇을 했나. 사고가 난 뒤에 되짚어 볼 것들이다. */
     private fun events(payout: Payout, rosters: List<Roster>, holds: List<Hold>): List<PayoutView.Event> = buildList {
@@ -92,8 +91,8 @@ class PayoutReader(private val db: JdbcClient, private val payouts: Payouts, pri
             add(roster.appliedAt, roster.approvedBy, "${roster.no}번 명단을 적용했다")
         }
         for (hold in holds) {
-            if (hold != holds.first()) add(hold.placedAt, hold.placedBy, "멈췄다: ${hold.reason}")
-            add(hold.releasedAt, hold.releasedBy, if (hold == holds.first()) "시작했다" else "풀었다: ${hold.reason}")
+            if (!hold.birth) add(hold.placedAt, hold.placedBy, "멈췄다: ${hold.reason}")
+            add(hold.releasedAt, hold.releasedBy, if (hold.birth) "시작했다" else "풀었다: ${hold.reason}")
         }
         db.sql("SELECT * FROM correction WHERE payout = ? ORDER BY id DESC LIMIT 20").param(payout.id).query { row, _ ->
             add(

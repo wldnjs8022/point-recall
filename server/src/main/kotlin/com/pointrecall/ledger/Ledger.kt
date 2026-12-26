@@ -18,17 +18,17 @@ class Ledger(private val db: JdbcClient) {
     class LockedWallet internal constructor(val id: Long)
 
     /** 맞지 않는 봉투의 지갑 여럿을 잠갔다는 증거. */
-    class LockedWallets internal constructor(internal val payout: Long, internal val ids: LongArray) {
+    class LockedWallets internal constructor(internal val payout: Long, internal val what: Unsettled, internal val ids: LongArray) {
         val size get() = ids.size
     }
 
-    /** 맞지 않는 봉투는 두 가지다. 조건은 envelope_short, envelope_over 색인과 같아야 한다. */
+    /** 맞지 않는 봉투는 둘 가운데 하나다. 조건은 envelope_short, envelope_over 색인과 같아야 한다. */
     enum class Unsettled(internal val condition: String) {
-        /** 더 줘야 하는 봉투 */
-        SHORT("e.remaining < e.keep"),
+        /** 돈이 나가야 하는 봉투. 더 줘야 하거나, 갚은 돈이 넘쳐서 돌려줘야 한다 */
+        SHORT("e.remaining < e.keep OR (e.repaid > e.debt AND e.remaining = e.keep)"),
 
         /** 되찾아야 하는 봉투 */
-        OVER("e.remaining > e.keep OR e.repaid > e.debt"),
+        OVER("e.remaining > e.keep"),
     }
 
     /** 지갑이 없으면 null이다. */
@@ -67,7 +67,7 @@ class Ledger(private val db: JdbcClient) {
             ORDER BY e.wallet LIMIT ?
             """
         ).params(payout, size).query { row, _ -> row.getLong("id") }.list()
-            .let { LockedWallets(payout, it.toLongArray()) }
+            .let { LockedWallets(payout, what, it.toLongArray()) }
 
     /** 멈췄나. 지갑을 잠근 다음에 물어야 한다. */
     fun held(wallets: LockedWallets): Boolean = held(wallets.payout)
@@ -78,13 +78,13 @@ class Ledger(private val db: JdbcClient) {
         db.sql("SELECT EXISTS (SELECT 1 FROM hold WHERE payout = ? AND released_at IS NULL)")
             .param(payout).query(Boolean::class.java).single()
 
-    /** 잠근 지갑의 맞지 않는 봉투. 잠그기 전에 본 것은 그사이 바뀌었을 수 있어 다시 읽는다. */
+    /** 잠근 지갑의 맞지 않는 봉투. 잠그기 전에 본 것은 그사이 바뀌었을 수 있어 같은 조건으로 다시 읽는다. */
     fun unsettled(wallets: LockedWallets): List<Envelope> =
         db.sql(
             """
-            SELECT * FROM envelope
-            WHERE payout = ? AND wallet = ANY (?) AND (remaining <> keep OR repaid > debt)
-            ORDER BY wallet
+            SELECT e.* FROM envelope e
+            WHERE e.payout = ? AND e.wallet = ANY (?) AND (${wallets.what.condition})
+            ORDER BY e.wallet
             """
         ).params(wallets.payout, wallets.ids).query(::envelope).list()
 

@@ -64,7 +64,8 @@ section { background: var(--desk); border-radius: 6px; padding: 18px 20px; }
 .say strong { font-weight: 700; }
 .say .bad { color: var(--stop); }
 .say small { color: var(--dim); font-size: 13px; }
-.say .ten { display: grid; grid-template-columns: repeat(5, auto); gap: 0 14px; justify-content: start; font-size: 13px; color: var(--dim); margin-top: 4px; }
+.say .ten { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, auto)); gap: 0 8px; font-size: 13px; color: var(--dim); margin-top: 4px; white-space: nowrap; }
+.say:focus { outline: none; }
 
 .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 button { font: inherit; font-weight: 600; font-size: 14px; color: var(--ink); background: #fff; border: 1px solid #b7bec8; border-radius: 5px; padding: 8px 13px; cursor: pointer; }
@@ -86,15 +87,15 @@ button:disabled { color: #9aa2ae; border-color: var(--line); cursor: default; }
 .envelope { position: relative; display: flex; justify-content: space-between; align-items: center; height: 70px; padding: 14px 16px 0; background: var(--kraft); border: 1px solid var(--kraft-edge); border-radius: 3px; overflow: hidden; }
 /* 봉투의 뚜껑 */
 .envelope::before { content: ""; position: absolute; inset: 0 0 auto; height: 14px; background: linear-gradient(to bottom, #e2c589, #e6cb92); border-bottom: 1px solid var(--kraft-edge); }
-.envelope b { font-size: 20px; letter-spacing: -.02em; }
-.envelope .from { font-size: 14px; }
+.envelope b { flex: none; font-size: 20px; letter-spacing: -.02em; }
+.envelope .from { min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .envelope.frozen { background: #dfe3e8; border-color: #aab2be; color: #5d6573; }
 .envelope.frozen::before { background: #d1d6dd; border-color: #aab2be; }
 .envelope.own { background: #fff; border-color: #aab2be; }
 .envelope.own::before { background: #f4f5f7; border-color: #d1d6dd; }
 .envelope.empty { background: transparent; border-style: dashed; border-color: #aab2be; color: var(--dim); }
 .envelope.empty::before { background: transparent; border-color: #d1d6dd; border-bottom-style: dashed; }
-.stamp { position: absolute; left: 47%; top: 21px; padding: 1px 9px; border: 2.5px solid var(--stop); border-radius: 4px; color: var(--stop); font-weight: 800; font-size: 17px; transform: rotate(-9deg); background: #dfe3e8cc; }
+.stamp { flex: none; margin: 0 8px; padding: 1px 9px; border: 2.5px solid var(--stop); border-radius: 4px; color: var(--stop); font-weight: 800; font-size: 17px; transform: rotate(-9deg); background: #dfe3e8cc; }
 .owed { color: var(--stop); font-size: 14px; font-weight: 600; }
 .answer { min-height: 45px; margin-top: 10px; font-size: 14px; color: var(--dim); }
 .answer.refused { color: var(--stop); }

@@ -27,12 +27,17 @@ enum class StopWay(
 
     FLAG("표시하고 바로 답하기", stop = { mark(it) }),
 
-    /** 지급부터 멈추고, 받은 사람의 봉투에 한 문장으로 적는다. */
+    /**
+     * 지급부터 멈추고, 돈을 준 봉투에 한 문장으로 적는다. 취소한 돈이 돌아올 수 있으니 다 써서 빈 봉투에도 적는다. 멈추기 전에 주기 시작한 돈이
+     * 있을 수 있어, 그것이 끝나기를 기다렸다가 한 번 더 적는다.
+     */
     EVERY_ENVELOPE(
         "봉투마다 적기(한꺼번에)", FROZEN, FROZEN_EDITS,
         stop = { payout ->
             mark(payout)
-            patiently { db.sql("UPDATE envelope SET frozen = true WHERE payout = ?").param(payout).update() }
+            twice {
+                patiently { db.sql("UPDATE envelope SET frozen = true WHERE payout = ? AND given > 0 AND NOT frozen").param(payout).update() }
+            }
         },
     ),
 
@@ -41,18 +46,21 @@ enum class StopWay(
         "봉투마다 적기(500개씩)", FROZEN, FROZEN_EDITS,
         stop = { payout ->
             mark(payout)
-            var last = 0L
-            while (true) {
-                val marked = patiently {
-                    db.sql(
-                        """
-                        UPDATE envelope SET frozen = true WHERE id IN (
-                            SELECT id FROM envelope WHERE payout = ? AND wallet > ? ORDER BY wallet LIMIT 500 FOR NO KEY UPDATE
-                        ) RETURNING wallet
-                        """
-                    ).params(payout, last).query { row, _ -> row.getLong("wallet") }.list()
+            twice {
+                var last = 0L
+                while (true) {
+                    val marked = patiently {
+                        db.sql(
+                            """
+                            UPDATE envelope SET frozen = true WHERE id IN (
+                                SELECT id FROM envelope WHERE payout = ? AND wallet > ? AND given > 0 AND NOT frozen
+                                ORDER BY wallet LIMIT 500 FOR NO KEY UPDATE
+                            ) RETURNING wallet
+                            """
+                        ).params(payout, last).query { row, _ -> row.getLong("wallet") }.list()
+                    }
+                    last = marked.maxOrNull() ?: break
                 }
-                last = marked.maxOrNull() ?: break
             }
         },
     ),
@@ -118,8 +126,7 @@ enum class StopWay(
         ),
         stop = { payout ->
             mark(payout)
-            val number = db.sql("SELECT pg_current_xact_id()::text").query(String::class.java).single()
-            while (!db.sql("SELECT pg_snapshot_xmin(pg_current_snapshot()) >= ?::xid8").param(number).query(Boolean::class.java).single()) Thread.sleep(2)
+            awaitEarlier()
         },
     ),
 
@@ -155,6 +162,18 @@ private val ASK_IS_OPEN = mapOf(NOT_HELD to "AND (e.payout IS NULL OR is_open(e.
 
 private fun Bank.mark(payout: Long) {
     db.sql("INSERT INTO hold (payout, reason, placed_by) VALUES (?, '실험', '실험')").param(payout).update()
+}
+
+/** 먼저 번호를 받은 트랜잭션이 PostgreSQL 전체에서 모두 끝나기를 기다린다. */
+private fun Bank.awaitEarlier() {
+    val number = db.sql("SELECT pg_current_xact_id()::text").query(String::class.java).single()
+    while (!db.sql("SELECT pg_snapshot_xmin(pg_current_snapshot()) >= ?::xid8").param(number).query(Boolean::class.java).single()) Thread.sleep(2)
+}
+
+private fun Bank.twice(write: () -> Unit) {
+    write()
+    awaitEarlier()
+    write()
 }
 
 /** 제한 시간 없이 한 트랜잭션으로 한다. 교착으로 밀려나면 다시 한다. */

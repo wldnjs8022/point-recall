@@ -10,13 +10,15 @@ import java.net.http.HttpRequest
 import java.net.http.HttpRequest.BodyPublishers
 import java.net.http.HttpResponse.BodyHandlers
 import java.time.Duration
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.concurrent.thread
 import kotlin.random.Random
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
@@ -30,19 +32,21 @@ import tools.jackson.databind.json.JsonMapper
 class KillLab {
 
     @Test
+    @Timeout(20, unit = TimeUnit.MINUTES)
     fun `서버를 되풀이해 죽인다`() {
         val results = Results(
-            "kill", "판", "죽인 횟수", "끝낸 요청", "답을 못 받아 다시 보낸 요청", "그 가운데 이미 처리돼 있던 요청", "고쳐서 적용한 명단",
-            "장부와 다른 사람", "원장과 다른 봉투", "멈췄다고 답한 뒤 움직인 돈(원)",
+            "kill", "판", "죽인 횟수", "끝낸 요청", "답을 못 받거나 503을 받아 다시 보낸 요청", "그 가운데 이미 처리돼 있던 요청", "고쳐서 적용한 명단",
+            "장부와 다른 사람", "원장과 다른 봉투", "멈췄다고 답한 뒤 나가거나 쓰인 돈(원)",
         )
         repeat(RUNS) { results.add(it + 1, *run(it + 1)) }
     }
 
     private fun run(run: Int): Array<Any> = postgres.fresh("kill_$run").use { database ->
         val bank = Bank(database)
-        bank.wallets.create((1L..PEOPLE).toList(), OWN)
+        bank.people((1L..PEOPLE).toList(), OWN)
         val payout = bank.started(*(1L..PEOPLE).map { it to 10_000L }.toTypedArray())
         val servers = List(2) { Server(18_101 + it, database.jdbcUrl) }
+        val threads = Executors.newCachedThreadPool()
         try {
             servers.forEach { it.start() }
             servers.forEach { it.awaitReady() }
@@ -50,12 +54,13 @@ class KillLab {
             val over = AtomicBoolean()
             val books = List(12) { Book(api, bank, "$run-$it") }
             val operator = Operator(api, payout)
-            val threads = books.map { book -> thread { while (!over.get()) book.act() } } +
-                thread { while (!over.get()) operator.act() } +
-                servers.mapIndexed { n, server -> thread { val random = Random(run * 10 + n); while (!over.get()) server.dieAndRise(random.nextLong(200, 1_000)) } }
+            fun untilOver(work: () -> Unit) = threads.submit { while (!over.get()) work() }
+            // 서버부터 본다. 둘 다 굳었으면 손님과 담당자는 답을 받을 때까지 끝없이 다시 보내고 있다.
+            val working = servers.mapIndexed { n, server -> Random(run * 10 + n).let { untilOver { server.dieAndRise(it.nextLong(200, 1_000)) } } } +
+                untilOver(operator::act) + books.map { untilOver(it::act) }
             Thread.sleep(40_000)
             over.set(true)
-            threads.forEach { it.join() }
+            working.forEach { it.get() }
 
             while (api.get("/payouts/$payout").path("unsettled").asInt(-1) != 0) Thread.sleep(100)
             val different = (1L..PEOPLE).count { wallet ->
@@ -70,6 +75,7 @@ class KillLab {
                 different, check.path("mismatched").asInt(), check.path("leaked").asLong(),
             )
         } finally {
+            threads.shutdownNow()
             servers.forEach { it.kill() }
         }
     }
@@ -83,11 +89,12 @@ class KillLab {
         var unanswered = 0
         var alreadyDone = 0
 
+        private var turn = 0
         private val random = Random(name.hashCode())
         private val payments = ArrayDeque<Triple<String, Long, Long>>()
 
         fun act() {
-            val key = "$name-${done++}"
+            val key = "$name-${turn++}"
             val wallet = random.nextLong(1, PEOPLE + 1)
             val amount = random.nextLong(1, 100) * 100
             when (random.nextInt(10)) {
@@ -107,7 +114,7 @@ class KillLab {
             }
         }
 
-        /** 받아들였으면 true, 거절했으면 false. 답을 못 받으면 같은 번호로 받을 때까지 다시 보낸다. */
+        /** 받아들였으면 true, 거절했으면 false. 답을 못 받거나 503을 받으면 같은 번호로 답을 받을 때까지 다시 보낸다. */
         private fun ask(key: String, path: String, body: String): Boolean {
             var answer = api.post(path, body, key)
             if (answer == null) {
@@ -121,6 +128,7 @@ class KillLab {
             val accepted = answer.first == 201
             check(accepted || answer.first == 409) { "$key: $answer" }
             if (accepted) keys += key
+            done++
             return accepted
         }
     }
@@ -190,13 +198,16 @@ class KillLab {
             ).redirectErrorStream(true).redirectOutput(File("build/kill-$port.log")).start()
         }
 
+        /** 떴는데 답하지 않는 서버도 있다. JDK 21에서 그랬다(docs/design.md 5번). 그런 서버를 하염없이 기다리지 않는다. */
         fun awaitReady() {
+            val deadline = System.nanoTime() + 30_000_000_000
             while (true) {
                 try {
-                    URI("http://127.0.0.1:$port/actuator/health").toURL().openStream().close()
+                    URI("http://127.0.0.1:$port/actuator/health").toURL().openConnection().apply { readTimeout = 5_000 }.getInputStream().close()
                     return
                 } catch (_: IOException) {
                     check(process.isAlive) { "서버가 뜨지 못했다. build/kill-$port.log를 본다" }
+                    check(System.nanoTime() < deadline) { "서버가 떴는데 답하지 않는다. build/kill-$port.log를 본다" }
                     Thread.sleep(20)
                 }
             }

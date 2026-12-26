@@ -15,8 +15,8 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 
 /**
- * 이용자가 하는 일. 모두 자기 지갑 한 줄만 잠근다. 송금도 받는 사람에게는 새 봉투를 넣기만 하므로 그 지갑을 잠그지 않는다. 그래서 서로
- * 보내도 교착이 생기지 않는다.
+ * 이용자가 하는 일. 모두 자기 지갑 한 줄만 잠근다(FOR NO KEY UPDATE). 송금할 때 받는 사람에게는 새 봉투를 넣기만 한다. 외래 키가 그 지갑에
+ * FOR KEY SHARE를 걸지만 둘은 부딪치지 않아서, 서로 보내도 교착이 생기지 않는다. 내 지갑을 FOR UPDATE로 잠그면 생긴다.
  */
 @Service
 class Wallets(
@@ -25,16 +25,6 @@ class Wallets(
     private val ledger: Ledger,
     private val requests: Requests,
 ) {
-
-    /** 지갑을 만들고 저마다 [amount]만큼 제 돈을 넣어 둔다. */
-    fun create(wallets: Collection<Long>, amount: Long): Unit = tx.execute {
-        db.sql("INSERT INTO wallet SELECT unnest(?::bigint[])").param(wallets.toLongArray()).update()
-        if (amount > 0) {
-            val envelopes = db.sql("INSERT INTO envelope (wallet, due) SELECT unnest(?::bigint[]), ? RETURNING id")
-                .params(wallets.toLongArray(), amount).query { row, _ -> row.getLong("id") }.list()
-            ledger.post(null, envelopes.map { Move(Kind.OPEN, null, it, amount) })
-        }
-    }
 
     fun pay(key: String, wallet: Long, amount: Long): Request =
         once(Request(key, Request.Kind.PAY, wallet, amount)) { locked ->
@@ -79,7 +69,6 @@ class Wallets(
      */
     private fun once(request: Request, moves: (LockedWallet) -> List<Move>): Request {
         if (request.amount <= 0) throw Rejected(Reason.BAD_REQUEST, "금액은 1원보다 적을 수 없습니다")
-        if (request.key.length !in 1..100) throw Rejected(Reason.BAD_REQUEST, "요청 번호는 100자까지입니다")
         return try {
             tx.execute {
                 val wallet = ledger.lock(request.wallet)
@@ -102,8 +91,9 @@ class Wallets(
         val usable = ledger.usable(wallet)
         return usable.draw(amount) ?: run {
             val enough = usable.sumOf { it.spendable }
-            val frozen = db.sql("SELECT coalesce(sum(remaining), 0) FROM envelope WHERE wallet = ? AND remaining > 0")
-                .param(wallet.id).query(Long::class.java).single() - enough
+            // 제 돈은 묶이지 않으므로 빼고 센다. 그것까지 세면 이 순간에 누가 보내 준 돈이 묶인 돈으로 보인다.
+            val frozen = db.sql("SELECT coalesce(sum(remaining), 0) FROM envelope WHERE wallet = ? AND remaining > 0 AND payout IS NOT NULL")
+                .param(wallet.id).query(Long::class.java).single() - usable.filter { it.payout != null }.sumOf { it.spendable }
             throw Rejected(
                 Reason.NOT_ENOUGH,
                 if (frozen > 0) "쓸 수 있는 돈은 ${enough.won()}입니다. ${frozen.won()}은 확인하는 중이라 쓸 수 없습니다"

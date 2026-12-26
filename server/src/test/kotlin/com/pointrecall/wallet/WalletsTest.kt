@@ -2,6 +2,7 @@ package com.pointrecall.wallet
 
 import com.pointrecall.Bank
 import com.pointrecall.TestPostgres
+import com.pointrecall.order.SteppedDataSource
 import com.pointrecall.web.Rejected
 import com.pointrecall.web.Rejected.Reason
 import java.util.concurrent.Executors
@@ -16,7 +17,7 @@ class WalletsTest {
     private val wallets = bank.wallets
 
     @AfterEach
-    fun `무엇을 했든 책이 맞는다`() = bank.assertRight()
+    fun `무엇을 했든 원장과 봉투가 맞는다`() = bank.assertRight()
 
     @Test
     fun `이벤트로 받은 돈부터 쓰고 제 돈은 마지막에 쓴다`() {
@@ -42,6 +43,17 @@ class WalletsTest {
         assertThat(rejected.reason).isEqualTo(Reason.NOT_ENOUGH)
         assertThat(rejected.details).isEqualTo(mapOf("usable" to 500L, "frozen" to 0L))
         assertThat(bank.requests.find("너무 많다")).isNull()
+    }
+
+    /** 송금은 받는 사람의 지갑을 잠그지 않는다. 그래서 돈이 모자란 것을 알고 까닭을 적는 사이에도 들어온다. */
+    @Test
+    fun `거절하는 순간에 들어온 돈을 확인하는 중이라고 하지 않는다`() {
+        val (me, friend) = person(own = 0) to person(own = 5_000)
+        val late = Bank(SteppedDataSource(database, before = { sql -> if ("sum(remaining)" in sql) wallets.send("막 보냈다", friend, me, 3_000) }))
+        val rejected = assertThrows<Rejected> { late.wallets.pay("한발 늦었다", me, 1_000) }
+
+        assertThat(rejected.details).isEqualTo(mapOf("usable" to 0L, "frozen" to 0L))
+        assertThat(bank.own(me)).isEqualTo(3_000)
     }
 
     @Test
@@ -186,7 +198,7 @@ class WalletsTest {
         assertThat(people.sumOf { bank.envelope(payout, it).given }).isEqualTo(18_000)
     }
 
-    private fun person(own: Long): Long = nextPerson.incrementAndGet().also { wallets.create(listOf(it), own) }
+    private fun person(own: Long): Long = nextPerson.incrementAndGet().also { bank.people(listOf(it), own) }
 
     private companion object {
         val database = TestPostgres.fresh("wallets")

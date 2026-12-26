@@ -15,7 +15,12 @@ CREATE TABLE payout (
     per_second  int         NOT NULL CHECK (per_second > 0),
     next_at     timestamptz NOT NULL DEFAULT '-infinity',
     created_by  text        NOT NULL,
-    created_at  timestamptz NOT NULL DEFAULT clock_timestamp()
+    created_at  timestamptz NOT NULL DEFAULT clock_timestamp(),
+    -- 처음 열 명에게 준 때와 그 트랜잭션, 그 열 명. 비어 있으면 아직 아무도 받지 않았다.
+    sampled_at      timestamptz,
+    sampled_xact    xid8,
+    sampled_wallets bigint[],
+    CHECK (num_nulls(sampled_at, sampled_xact, sampled_wallets) IN (0, 3))
 );
 
 -- 명단. 고칠 때마다 새로 올리고 옛것은 남긴다. 적용한 것 가운데 번호가 가장 큰 것이 지금 명단이다.
@@ -57,10 +62,12 @@ CREATE TABLE correction (
 );
 CREATE INDEX correction_of ON correction (payout, no, wallet, id);
 
--- 멈춤. 풀리지 않은 줄이 하나라도 있으면 그 지급은 멈춰 있다. 지급은 '시작 전'이라는 멈춤을 달고 태어난다.
+-- 멈춤. 풀리지 않은 줄이 하나라도 있으면 그 지급은 멈춰 있다.
 CREATE TABLE hold (
     id          bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     payout      bigint      NOT NULL REFERENCES payout,
+    -- 지급이 달고 태어난 '시작 전'인가. 처음 열 명에게 준 다음에만 풀 수 있다.
+    birth       boolean     NOT NULL DEFAULT false,
     reason      text        NOT NULL,
     placed_by   text        NOT NULL,
     placed_at   timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -68,7 +75,12 @@ CREATE TABLE hold (
     quiet_at    timestamptz,
     released_by text,
     released_at timestamptz,
-    CHECK ((released_by IS NULL) = (released_at IS NULL))
+    -- '멈췄다'고 답할 때와 풀 때 이미 끝나 있던 트랜잭션들. 그 사이에 끝난 것이 이 지급의 돈을 움직였으면 샌 것이다(V2__audit.sql의 leak).
+    quiet_snapshot    pg_snapshot,
+    released_snapshot pg_snapshot,
+    CHECK ((quiet_at IS NULL) = (quiet_snapshot IS NULL)),
+    CHECK ((released_by IS NULL) = (released_at IS NULL)),
+    CHECK ((released_at IS NULL) = (released_snapshot IS NULL))
 );
 CREATE INDEX hold_on ON hold (payout) WHERE released_at IS NULL;
 CREATE INDEX hold_unsure ON hold (id) WHERE quiet_at IS NULL AND released_at IS NULL;
@@ -91,10 +103,11 @@ CREATE TABLE envelope (
     -- 한 사람은 한 지급에서 봉투를 하나만 받는다.
     UNIQUE (payout, wallet)
 );
-CREATE INDEX envelope_usable ON envelope (wallet) WHERE remaining > 0;
--- 남은 일. 이 두 색인에 봉투가 하나도 없으면 다 맞춘 것이다.
-CREATE INDEX envelope_short ON envelope (payout, wallet) WHERE remaining < keep;
-CREATE INDEX envelope_over ON envelope (payout, wallet) WHERE remaining > keep OR repaid > debt;
+-- 지갑에 보이는 봉투. 돈이 남았거나, 되찾아 갔거나, 갚을 돈이 있는 것이다. 다 쓴 봉투가 아무리 쌓여도 결제할 때 읽지 않는다.
+CREATE INDEX envelope_seen ON envelope (wallet) WHERE remaining > 0 OR taken > 0 OR debt > repaid;
+-- 남은 일. 돈이 나가야 하는 봉투와 되찾아야 하는 봉투. 두 색인에 봉투가 하나도 없으면 다 맞춘 것이다.
+CREATE INDEX envelope_short ON envelope (payout, wallet) WHERE remaining < keep OR (repaid > debt AND remaining = keep);
+CREATE INDEX envelope_over ON envelope (payout, wallet) WHERE remaining > keep;
 
 -- 이용자의 요청. 같은 번호가 다시 오면 처음 결과를 돌려준다.
 CREATE TABLE request (
@@ -120,6 +133,8 @@ CREATE TABLE transfer (
     dst     bigint      REFERENCES envelope,
     amount  bigint      NOT NULL CHECK (amount > 0),
     at      timestamptz NOT NULL DEFAULT clock_timestamp(),
+    -- 이 줄을 적은 트랜잭션의 번호
+    xact    xid8        NOT NULL DEFAULT pg_current_xact_id(),
     -- 종류마다 나간 봉투와 들어간 봉투가 있어야 하는지가 정해져 있다.
     CHECK (CASE
         WHEN kind IN ('OPEN', 'GIVE', 'GIVE_BACK', 'CANCEL') THEN src IS NULL AND dst IS NOT NULL
@@ -129,7 +144,6 @@ CREATE TABLE transfer (
     END)
 );
 CREATE INDEX transfer_request ON transfer (request);
-CREATE INDEX transfer_at ON transfer USING brin (at);
 
 CREATE FUNCTION refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

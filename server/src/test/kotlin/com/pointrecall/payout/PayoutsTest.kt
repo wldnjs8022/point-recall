@@ -5,6 +5,7 @@ import com.pointrecall.TestPostgres
 import com.pointrecall.payout.Problem.Kind
 import com.pointrecall.web.Rejected
 import com.pointrecall.web.Rejected.Reason
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 import org.assertj.core.api.Assertions.assertThat
@@ -17,13 +18,13 @@ class PayoutsTest {
     private val payouts = bank.payouts
 
     @AfterEach
-    fun `무엇을 했든 책이 맞는다`() = bank.assertRight()
+    fun `무엇을 했든 원장과 봉투가 맞는다`() = bank.assertRight()
 
     @Test
     fun `지급은 멈춘 채로 태어나고 처음 열 명을 확인한 다음에 흐른다`() {
         val people = people(25)
         val payout = bank.applied(*people.map { it to 1_000L }.toTypedArray())
-        assertThat(bank.settler.waiting()).doesNotContain(payout)
+        assertThat(bank.waiting()).doesNotContain(payout)
 
         val tooEarly = assertThrows<Rejected> { bank.release(payout) }
         assertThat(tooEarly.message).contains("열 명에게 먼저")
@@ -39,6 +40,22 @@ class PayoutsTest {
         bank.settle(payout)
         assertThat(people).allSatisfy { assertThat(bank.envelope(payout, it).remaining).isEqualTo(1_000) }
         bank.wallets.pay("$payout-이제", people.first(), 1)
+    }
+
+    @Test
+    fun `모두 받은 다음에 물어도 처음 열 명을 답한다`() {
+        val people = people(15)
+        val payout = bank.applied(*people.map { it to 1_000L }.toTypedArray())
+        // 첫 사람이 마침 결제하는 중이라 건너뛰었다.
+        val ten = bank.dataSource.connection.use { paying ->
+            paying.autoCommit = false
+            paying.createStatement().use { it.execute("SELECT id FROM wallet WHERE id = ${people.first()} FOR NO KEY UPDATE") }
+            payouts.sample(payout).also { paying.rollback() }
+        }
+        assertThat(ten.map { it.wallet }).isEqualTo(people.subList(1, 11))
+        bank.release(payout)
+        bank.settle(payout)
+        assertThat(payouts.sample(payout)).isEqualTo(ten)
     }
 
     @Test
@@ -70,7 +87,7 @@ class PayoutsTest {
         // 멈춘 돈으로 산 것을 취소하면 멈춘 채로 돌아온다.
         bank.wallets.cancel("$payout-취소", "$payout-앞서")
         assertThat(notEnough { bank.wallets.pay("$payout-또", me, 1_001) }).isEqualTo(mapOf("usable" to 1_000L, "frozen" to 10_000L))
-        assertThat(bank.settler.waiting()).doesNotContain(payout)
+        assertThat(bank.waiting()).doesNotContain(payout)
 
         bank.release(payout)
         bank.wallets.pay("$payout-풀렸다", me, 11_000)
@@ -144,6 +161,25 @@ class PayoutsTest {
     }
 
     @Test
+    fun `갚았던 돈을 돌려주게 되는 것도 미리 보여 준다`() {
+        val (repaid, owing, fine) = people(3, own = 10_000)
+        val payout = bank.paid(repaid to 10_000, owing to 10_000, fine to 10_000)
+        for (person in listOf(repaid, owing)) bank.wallets.pay("$payout-$person", person, 10_000)
+        bank.corrected(payout, repaid to 0, owing to 0, fine to 10_000)
+        bank.settle(payout)
+        bank.wallets.repay("$payout-갚기", repaid, payout, 10_000)
+
+        bank.holds.place(payout, "또 틀렸다", "담당")
+        val no = payouts.upload(payout, listOf(Line(repaid, 10_000), Line(owing, 4_000), Line(fine, 10_000)), "담당")
+        assertThat(payouts.preview(payout, no)).isEqualTo(
+            Preview(takeBack = Preview.Part(0, 0), give = Preview.Part(0, 0), refund = Preview.Part(1, 10_000), owing = Preview.Part(1, 6_000), same = 1),
+        )
+        payouts.apply(payout, no, "승인", bank.holds.active(payout).map { it.id }.toSet())
+        bank.settle(payout)
+        assertThat(bank.own(repaid)).isEqualTo(10_000)
+    }
+
+    @Test
     fun `계획과 다른 명단은 적용하지 못한다`() {
         val people = people(3)
         val payout = payouts.create("이벤트", Plan(people = 3, total = 3_000, each = 1_000), 100, "담당")
@@ -195,8 +231,35 @@ class PayoutsTest {
 
         // 절반까지는 우연으로 친다.
         val half = payouts.create("다른 이벤트", Plan(10, 10_000, 1_000), 100, "담당")
-        val others = payouts.upload(half, (people.take(5) + people(5)).map { Line(it, 1_000) }, "담당")
+        val strangers = people(5)
+        val others = payouts.upload(half, (people.take(5) + strangers).map { Line(it, 1_000) }, "담당")
         assertThat(payouts.problems(half, others)).isEmpty()
+
+        // 멀쩡한 명단으로 시작해 놓고 겹치는 명단으로 바꿔도, 처음 열 명에게 준 다음이라도 알아챈다.
+        payouts.apply(half, others, "승인")
+        val swapped = payouts.upload(half, (people.map { Line(it, 1_000) } + strangers.map { Line(it, 0) }), "담당")
+        assertThat(payouts.problems(half, swapped).map { it.kind }).containsOnly(Kind.OVERLAP)
+        payouts.sample(half)
+        assertThat(payouts.problems(half, swapped).map { it.kind }).containsOnly(Kind.OVERLAP)
+
+        // 앞 명단과 금액이 같은 사람은 그때 이미 살펴봤다.
+        val fewer = payouts.upload(half, (people.take(5).map { Line(it, 1_000) } + strangers.map { Line(it, 0) }), "담당")
+        assertThat(payouts.problems(half, fewer)).isEmpty()
+        bank.release(half)
+    }
+
+    /** 커밋하기 전에는 서로의 봉투가 보이지 않는다. 그래서 명단은 한 번에 하나씩만 적용한다. */
+    @Test
+    fun `똑같은 지급 둘을 한꺼번에 승인해도 하나만 된다`() {
+        val people = people(300)
+        val twins = List(2) { payouts.create("8월 환급금", Plan(300, 300_000, 1_000), 100, "담당") }
+        twins.forEach { payouts.upload(it, people.map { Line(it, 1_000) }, "담당") }
+        val approvals = twins.map { twin -> CompletableFuture.supplyAsync { runCatching { payouts.apply(twin, 1, "승인") } } }.map { it.get() }
+
+        assertThat(approvals.count { it.isSuccess }).isEqualTo(1)
+        assertThat((approvals.firstNotNullOf { it.exceptionOrNull() } as Rejected).reason).isEqualTo(Reason.ROSTER_PROBLEM)
+        // 아무에게도 주지 않은 채로 둔다. 다른 테스트가 모두 맞췄는지 볼 때 걸리지 않게 0원으로 고친다.
+        twins.filter { bank.payouts.rosters(it).single().appliedAt != null }.forEach { twin -> people.forEach { payouts.correct(twin, it, 0, "연습", "담당") } }
     }
 
     @Test
@@ -215,6 +278,8 @@ class PayoutsTest {
         assertThat(bank.holds.active(payout)).describedAs("풀라고 하지 않으면 멈춘 채로 둔다").hasSize(1)
         assertThat(rejected { payouts.apply(payout, newer, "승인", holds) }).isEqualTo(Reason.ALREADY_DONE)
         bank.release(payout)
+        // 적용하고 풀기까지 했는데 답을 못 받아서 다시 누른 것이다.
+        assertThat(rejected { payouts.apply(payout, newer, "승인", holds) }).isEqualTo(Reason.ALREADY_DONE)
         bank.settle(payout)
         assertThat(bank.envelope(payout, me).remaining).isEqualTo(600)
     }
@@ -252,8 +317,23 @@ class PayoutsTest {
         bank.corrected(payout, me to 5_000, other to 10_000)
         bank.settle(payout)
         assertThat(bank.envelope(payout, me).due).isEqualTo(5_000)
-        assertThat(rejected { payouts.correct(payout, me, 10_001, "계획보다 많다", "상담") }).isEqualTo(Reason.ROSTER_PROBLEM)
+        assertThat(rejected { payouts.correct(payout, me, 10_001, "한 사람에게 줄 돈보다 많다", "상담") }).isEqualTo(Reason.ROSTER_PROBLEM)
         assertThat(rejected { payouts.correct(payout, person(), 1, "받은 적 없다", "상담") }).isEqualTo(Reason.NOT_FOUND)
+    }
+
+    /** 혼자서 한 명씩 고쳐 승인받은 것보다 많이 주지 못하게 한다. */
+    @Test
+    fun `한 사람씩 고쳐도 계획한 합계와 사람 수를 넘지 못한다`() {
+        val (rich, poor, none) = people(3)
+        val payout = payouts.create("이벤트", Plan(2, 11_000, 10_000), 1_000_000, "담당")
+        payouts.apply(payout, payouts.upload(payout, listOf(Line(rich, 10_000), Line(poor, 1_000), Line(none, 0)), "담당"), "승인")
+        payouts.sample(payout)
+        bank.release(payout)
+
+        assertThat(rejected { payouts.correct(payout, poor, 1_001, "합계를 넘는다", "담당") }).isEqualTo(Reason.ROSTER_PROBLEM)
+        payouts.correct(payout, rich, 5_000, "줄인다", "담당")
+        assertThat(rejected { payouts.correct(payout, none, 1, "사람이 늘어난다", "담당") }).isEqualTo(Reason.ROSTER_PROBLEM)
+        payouts.correct(payout, poor, 6_000, "합계 안에서 올린다", "담당")
     }
 
     @Test
@@ -283,7 +363,7 @@ class PayoutsTest {
     private fun person(own: Long = 0): Long = people(1, own).single()
 
     private fun people(count: Int, own: Long = 0): List<Long> =
-        List(count) { nextPerson.incrementAndGet() }.also { bank.wallets.create(it, own) }
+        List(count) { nextPerson.incrementAndGet() }.also { bank.people(it, own) }
 
     /** 고친 명단은 계획한 합계를 넘지 못한다. 넘으면 뒤의 사람부터 0원으로 한다. */
     private fun List<Line>.withinPlan(payout: Long): List<Line> {

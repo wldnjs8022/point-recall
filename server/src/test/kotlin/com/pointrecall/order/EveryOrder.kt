@@ -15,7 +15,7 @@ import org.springframework.jdbc.datasource.DelegatingDataSource
  * 생기고, 가지 않은 길은 적어 두었다가 처음부터 다시 돌며 간다. 남의 잠금 앞에서 기다리는 일은 보낼 수 있는 일로 치지 않는다. 기다리는지는
  * PostgreSQL에 묻는다(`pg_blocking_pids`).
  *
- * 무작위로 겹치게 하는 테스트는 0이 나와도 맞은 것인지 운이 좋았던 것인지 알 수 없다. 여기서 0이 나오면 그 일들 사이에는 틀리는 순서가 없다.
+ * 무작위로 겹치게 하는 테스트는 0이 나와도 맞은 것인지 운이 좋았던 것인지 알 수 없다. 여기서 0이 나오면, SQL 한 문장씩 끼어드는 순서 가운데 틀리는 것은 없다.
  *
  * @param quiet 앞의 SQL에 붙여 한 걸음으로 치는 SQL. 남이 읽지도 잠그지도 않는 줄만 다루는 것이라야 한다
  * @param asking 될 때까지 되풀이해 묻는 SQL. 갈림길로 치지 않고, 누가 한 걸음 나아갈 때마다 곧바로 한 번 묻는다. 답을 가장 빨리 얻는 셈이다
@@ -83,11 +83,18 @@ class EveryOrder(
         }
 
     private fun settle(walkers: List<Walker>, watcher: Connection) {
-        walkers.forEach { it.settle(watcher) }
+        settleAll(walkers, watcher)
         for (walker in walkers.filter { it.asks }) {
             walker.step()
-            walker.settle(watcher)
+            settleAll(walkers, watcher)
         }
+    }
+
+    /** 뒤에 본 일이 커밋하면서 앞에서 본 일을 풀어 주기도 한다. 그래서 달라지는 일이 없을 때까지 모두를 다시 본다. */
+    private fun settleAll(walkers: List<Walker>, watcher: Connection) {
+        do {
+            val changed = walkers.count { it.settle(watcher) }
+        } while (changed > 0)
     }
 
     private inner class Walker(n: Int, work: (DataSource) -> Unit) {
@@ -127,15 +134,14 @@ class EveryOrder(
             go.put(Unit)
         }
 
-        /** 다음 SQL 앞에 서거나, 끝나거나, 남의 잠금 앞에서 기다릴 때까지 본다. */
-        fun settle(watcher: Connection) {
+        /** 다음 SQL 앞에 서거나, 끝나거나, 남의 잠금 앞에서 기다릴 때까지 본다. 지난번에 본 것과 달라졌으면 true다. */
+        fun settle(watcher: Connection): Boolean {
+            if (ready || done) return false
+            val waiting = blocked
             blocked = false
-            while (!ready && !done) {
+            while (!ready && !done && !blocked) {
                 when (val heard = news.poll(2, TimeUnit.MILLISECONDS)) {
-                    null -> if (isBlocked(watcher)) {
-                        blocked = true
-                        return
-                    }
+                    null -> blocked = isBlocked(watcher)
                     is End -> {
                         end = heard.failure
                         done = true
@@ -146,6 +152,7 @@ class EveryOrder(
                     }
                 }
             }
+            return !(waiting && blocked)
         }
 
         private fun isBlocked(watcher: Connection): Boolean =

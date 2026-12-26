@@ -51,7 +51,7 @@ class DeathTest {
             assertThat(bank.leaks()).isEmpty()
             assertThat(bank.mismatches()).isEmpty()
             assertThat(bank.db.sql("SELECT count(*) FROM hold WHERE quiet_at IS NULL").query(Int::class.java).single()).isZero()
-            bank.db.sql("UPDATE hold SET released_by = '검사', released_at = clock_timestamp() WHERE released_at IS NULL").update()
+            bank.releaseAll()
             bank.assertRight()
             // 결제나 송금은 몇 번을 죽었다 살아나도 순서마다 꼭 한 번씩만 됐다.
             val keys = bank.db.sql("SELECT count(*) FROM request WHERE kind IN ('PAY', 'SEND') AND key NOT LIKE '산 것-%'").query(Int::class.java).single()

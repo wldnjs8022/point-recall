@@ -92,7 +92,7 @@ class PayoutReader(private val db: JdbcClient, private val payouts: Payouts, pri
         }
         for (hold in holds) {
             if (!hold.birth) add(hold.placedAt, hold.placedBy, "멈췄다: ${hold.reason}")
-            add(hold.releasedAt, hold.releasedBy, if (hold.birth) "시작했다" else "풀었다: ${hold.reason}")
+            add(hold.releasedAt, hold.releasedBy, if (hold.birth) "시작했다" else "멈춤을 풀었다")
         }
         db.sql("SELECT * FROM correction WHERE payout = ? ORDER BY id DESC LIMIT 20").param(payout.id).query { row, _ ->
             add(

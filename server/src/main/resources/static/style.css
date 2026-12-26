@@ -1,120 +1,119 @@
+/* 색마다 뜻이 있다. 검정은 받은 돈, 파랑은 묶인 돈, 주황은 이미 써서 못 되찾는 돈, 회색은 되찾은 돈이다. 점은 crowd.js가 찍고, 글자도 같은 뜻으로 물들인다. */
 :root {
   color-scheme: light;
-  --ink: #1b1f27;
-  --dim: #5d6573;
-  --line: #d9dde3;
-  --desk: #ffffff;
-  --floor: #edeff2;
-  --stop: #d6402b;    /* 멈춤, 못 되찾은 돈 */
-  --back: #2b63c6;    /* 되찾은 돈 */
-  --repaid: #1f9e8c;  /* 갚은 돈 */
-  --kraft: #edd6a6;   /* 봉투 */
-  --kraft-edge: #c79f56;
+  --ink: #151515;
+  --blue: #1c3fc2;
+  --spent: #b84a00;
+  --stop: #d8261c;
+  --dim: #666662;
+  --hair: #d8d8d3;
+  --side: 20px;
 }
 
-* { box-sizing: border-box; margin: 0; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
 [hidden] { display: none !important; }
 
+/* 스크롤 막대가 생기고 사라질 때마다 너비가 바뀌면 점을 끝없이 다시 놓게 된다. */
+html { overflow-y: scroll; }
 body {
-  min-height: 100vh;
-  background: var(--floor);
+  background: #fff;
   color: var(--ink);
-  font: 15px/1.5 "Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  font: 14px/1.45 "Helvetica Neue", "Apple SD Gothic Neo", "Pretendard Variable", Pretendard, "Noto Sans KR", "Malgun Gothic", sans-serif;
   font-variant-numeric: tabular-nums;
   word-break: keep-all;
 }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+button:disabled, [aria-disabled="true"] { cursor: default; }
+button:focus-visible, a:focus-visible { outline: 3px solid #5a7ae4; outline-offset: 2px; }
+table { width: 100%; border-collapse: collapse; }
+td { border-top: 1px solid var(--hair); white-space: nowrap; }
+ul { list-style: none; }
+h2 { font-size: 15px; line-height: 1.3; }
+.frozen { color: var(--blue); }
+.spent { color: var(--spent); }
+.taken { color: var(--dim); }
 
-header, main { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
-header { display: flex; align-items: baseline; gap: 28px; padding-top: 18px; padding-bottom: 12px; }
-h1 { font-size: 20px; letter-spacing: -.02em; }
-h2 { font-size: 14px; color: var(--dim); font-weight: 600; margin-bottom: 8px; }
+/* 지금 어떤지와 다음에 누를 것 */
+header { display: flex; align-items: flex-start; gap: 24px; min-height: 112px; padding: 16px var(--side) 4px; }
+.say { flex: 1; min-width: 0; padding-bottom: 8px; outline: none; }
+.say h1 { font-size: 26px; line-height: 1.2; letter-spacing: -.01em; }
+.say p { margin-top: 4px; }
+.say a { color: inherit; }
+.bad { color: var(--stop); }
+/* 보이지는 않고, 화면을 읽어 주는 프로그램에만 들린다. */
+.news { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.do { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.go { min-width: 176px; min-height: 62px; padding: 7px 22px 5px; background: var(--ink); color: #fff; font-weight: 700; font-size: 18px; line-height: 1.25; }
+/* 글자를 눌러도 버튼을 누른 것이 된다. */
+.go small { display: block; font-size: 12px; font-weight: 400; pointer-events: none; }
+.go.stop { background: var(--stop); font-size: 22px; }
+.go:hover:not([aria-disabled="true"]) { background: #3a3a38; }
+.go.stop:hover:not([aria-disabled="true"]) { background: #b51b12; }
+.go:active:not([aria-disabled="true"]) { background: #000; }
+/* 켜지기 전에는 글자만 흐리다. 판까지 꺼지면 고장 난 것처럼 보인다. */
+.go[aria-disabled="true"] { color: #a5a5a0; }
+.go.stop[aria-disabled="true"] { color: #f6b3ad; }
+.other { padding: 0 6px; font-size: 13px; line-height: 22px; text-decoration: underline; text-underline-offset: 3px; }
+.other[aria-disabled="true"] { color: #8d8d88; }
 
-.steps { display: flex; gap: 6px; padding: 0; list-style: none; font-size: 13px; color: var(--dim); }
-.steps li + li::before { content: "→"; margin-right: 6px; color: var(--line); }
-.steps .past { color: var(--ink); }
-.steps .now { color: var(--ink); font-weight: 700; }
-.steps .now.stopped { color: var(--stop); }
+/* 왼쪽은 누구인지, 오른쪽은 그 사람들. 위아래로 갈라 두면 누가 잘못 받는지 바로 보인다. */
+main { display: grid; grid-template: "a b" "c d" "e d" 1fr / 236px minmax(0, 1fr); column-gap: 24px; padding: 0 var(--side); }
+main > :nth-child(1) { grid-area: a; }
+main > :nth-child(2) { grid-area: b; margin-bottom: 14px; }
+main > :nth-child(3) { grid-area: c; }
+main > :nth-child(4) { grid-area: d; }
+main > :nth-child(5) { grid-area: e; }
+canvas { display: block; image-rendering: pixelated; }
+.group h2 { margin-top: -3px; }
+.group h2 span { font-weight: 400; }
+.group p { color: var(--dim); }
 
-main { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 14px; padding-bottom: 32px; }
-section { background: var(--desk); border-radius: 6px; padding: 18px 20px; }
+.field { position: relative; }
+/* 민지의 점을 크게 비춘 것. 사람들 바로 왼쪽에 두고, 줄을 내려 민지의 지갑 위에 긋는다. */
+.pin { position: absolute; left: -17px; width: 11px; height: 11px; background: #ededea; border: 1.5px solid var(--ink); }
+.pin[data-color="1"] { background: var(--ink); }
+.pin[data-color="2"] { background: var(--blue); }
+.pin[data-color="3"] { background: #ff8a00; }
+.pin[data-color="4"] { background: #d0d0cc; }
+.pin::before { content: ""; position: absolute; top: 100%; right: 3.5px; width: 249px; height: calc(var(--down) - 9.5px); border: solid var(--ink); border-width: 0 1.5px 1.5px 0; pointer-events: none; }
+.pin::after { content: ""; position: absolute; top: calc(50% - .75px); left: 100%; width: 7.5px; border-top: 1.5px solid var(--ink); }
+.wallet { margin-top: 24px; padding-top: 7px; }
+.wallet h2 { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 4px; }
+.wallet output { font-size: 20px; }
+.wallet td { padding: 5px 0; }
+.wallet td:first-child { max-width: 128px; overflow: hidden; text-overflow: ellipsis; }
+.wallet td:last-child { text-align: right; }
+.pay { display: flex; border: 1px solid var(--ink); }
+.pay button, .repay { flex: auto; padding: 6px 4px; font-size: 13px; }
+.pay button + button { border-left: 1px solid var(--ink); }
+.pay button:disabled { color: #8d8d88; }
+.pay button:hover:not(:disabled), .repay:hover { background: #efefec; }
+.pay button:active:not(:disabled), .repay:active { background: var(--ink); color: #fff; }
+.repay { width: 100%; border: 1px solid var(--ink); border-top: 0; font-weight: 700; }
+.wallet p { margin-top: 7px; font-size: 13px; line-height: 1.4; }
 
-/* 지급을 맡은 사람 */
-.event { color: var(--dim); font-size: 14px; }
-.event b { color: var(--ink); }
-.label { margin-top: 12px; font-size: 14px; }
-.big { font-size: clamp(44px, 6.4vw, 68px); line-height: 1.1; font-weight: 800; letter-spacing: -.035em; color: var(--stop); }
-.big span { font-size: .5em; margin-left: .1em; letter-spacing: 0; }
-.big.calm { color: var(--ink); }
+footer { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; padding: 26px var(--side); }
+footer h2 { font-size: 13px; line-height: 24px; }
+footer table { table-layout: fixed; }
+footer td { height: 25px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+footer td:first-child { width: 64px; color: var(--dim); }
+.events td:nth-child(2) { width: 50px; }
 
-.bar { display: flex; gap: 2px; height: 20px; margin-top: 12px; background: var(--floor); border-radius: 4px; overflow: hidden; }
-.bar i { display: block; min-width: 0; transition: flex-grow .4s linear; }
-.gone { background: var(--stop); }
-.kept { background: var(--kraft); }
-.kept.frozen { background: repeating-linear-gradient(45deg, #b9c0ca 0 5px, #cdd3da 5px 10px); }
-.taken { background: var(--back); }
-.repaid { background: var(--repaid); }
-.rest { background: #dfe3e8; }
-.legend { display: flex; flex-wrap: wrap; gap: 2px 16px; padding: 0; margin-top: 7px; list-style: none; font-size: 13px; color: var(--dim); min-height: 20px; }
-.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
-.legend b { color: var(--ink); font-weight: 600; }
+/* 낮은 창에서도 스크롤하지 않고 다 보이게 한다. */
+@media (max-height: 740px) and (min-width: 641px) { footer tr:nth-child(n+4) { display: none; } }
 
-.next { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); min-height: 104px; }
-.say { flex: 1; font-size: 15px; }
-.say p + p { margin-top: 2px; }
-.say strong { font-weight: 700; }
-.say .bad { color: var(--stop); }
-.say small { color: var(--dim); font-size: 13px; }
-.say .ten { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, auto)); gap: 0 8px; font-size: 13px; color: var(--dim); margin-top: 4px; white-space: nowrap; }
-.say:focus { outline: none; }
-
-.buttons { display: flex; flex-wrap: wrap; gap: 8px; }
-button { font: inherit; font-weight: 600; font-size: 14px; color: var(--ink); background: #fff; border: 1px solid #b7bec8; border-radius: 5px; padding: 8px 13px; cursor: pointer; }
-button:hover:not(:disabled) { border-color: var(--ink); }
-button:focus-visible { outline: 3px solid #8fb0ea; outline-offset: 2px; }
-button:disabled { color: #9aa2ae; border-color: var(--line); cursor: default; }
-.next .buttons { flex-wrap: nowrap; flex-direction: row-reverse; }
-.primary { background: var(--ink); border-color: var(--ink); color: #fff; padding: 11px 20px; font-size: 16px; white-space: nowrap; }
-.primary:hover:not(:disabled) { background: #343b49; }
-.primary:disabled { background: #c5cad2; border-color: #c5cad2; color: #fff; }
-.primary.stop { background: var(--stop); border-color: var(--stop); font-size: 20px; padding: 13px 34px; }
-.primary.stop:hover { background: #b93320; }
-
-/* 받은 사람 */
-.who { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.who span { color: var(--dim); font-size: 14px; }
-.who span b { color: var(--ink); font-size: 17px; }
-.envelopes { display: grid; gap: 8px; margin: 12px 0; min-height: 148px; align-content: start; }
-.envelope { position: relative; display: flex; justify-content: space-between; align-items: center; height: 70px; padding: 14px 16px 0; background: var(--kraft); border: 1px solid var(--kraft-edge); border-radius: 3px; overflow: hidden; }
-/* 봉투의 뚜껑 */
-.envelope::before { content: ""; position: absolute; inset: 0 0 auto; height: 14px; background: linear-gradient(to bottom, #e2c589, #e6cb92); border-bottom: 1px solid var(--kraft-edge); }
-.envelope b { flex: none; font-size: 20px; letter-spacing: -.02em; }
-.envelope .from { min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.envelope.frozen { background: #dfe3e8; border-color: #aab2be; color: #5d6573; }
-.envelope.frozen::before { background: #d1d6dd; border-color: #aab2be; }
-.envelope.own { background: #fff; border-color: #aab2be; }
-.envelope.own::before { background: #f4f5f7; border-color: #d1d6dd; }
-.envelope.empty { background: transparent; border-style: dashed; border-color: #aab2be; color: var(--dim); }
-.envelope.empty::before { background: transparent; border-color: #d1d6dd; border-bottom-style: dashed; }
-.stamp { flex: none; margin: 0 8px; padding: 1px 9px; border: 2.5px solid var(--stop); border-radius: 4px; color: var(--stop); font-weight: 800; font-size: 17px; transform: rotate(-9deg); background: #dfe3e8cc; }
-.owed { color: var(--stop); font-size: 14px; font-weight: 600; }
-.answer { min-height: 45px; margin-top: 10px; font-size: 14px; color: var(--dim); }
-.answer.refused { color: var(--stop); }
-
-/* 아래쪽 */
-.list ol { padding: 0; list-style: none; font-size: 13.5px; }
-.list ol { height: 208px; overflow: hidden; }
-.list li { height: 26px; align-items: center; white-space: nowrap; overflow: hidden; }
-.deeds li { display: flex; gap: 10px; }
-.deeds .n { width: 58px; text-align: right; color: var(--dim); flex: none; }
-.deeds .why { color: var(--stop); overflow: hidden; text-overflow: ellipsis; }
-.events li { display: grid; grid-template-columns: 62px 46px 1fr; gap: 8px; }
-.events .what { overflow: hidden; text-overflow: ellipsis; }
-.events time, .events .by { color: var(--dim); }
-
-@media (max-width: 760px) {
-  main { grid-template-columns: minmax(0, 1fr); }
-  header { flex-direction: column; gap: 6px; }
-  .steps { flex-wrap: wrap; }
-  .next { flex-direction: column; align-items: stretch; }
+@media (max-width: 640px) {
+  :root { --side: 16px; }
+  header { flex-wrap: wrap; padding-bottom: 14px; }
+  .say { flex-basis: 100%; padding-bottom: 0; }
+  .do { flex: 1; flex-flow: row-reverse wrap; gap: 0 20px; }
+  .go { flex: 1; }
+  .other { line-height: 44px; }
+  main { display: block; }
+  main > * + * { margin-top: 10px; }
+  main > :nth-child(3), main > :nth-child(5) { margin-top: 22px; }
+  .pin { display: none; }
+  .wallet { border-top: 1.5px solid var(--ink); }
+  .group h2 { margin-top: 0; }
+  footer { grid-template-columns: minmax(0, 1fr); }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

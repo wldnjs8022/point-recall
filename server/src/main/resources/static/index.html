@@ -4,55 +4,60 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>잘못 나간 돈</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='7' width='26' height='19' rx='2' fill='%23e8c98a'/%3E%3Cpath d='M3 9l13 9 13-9' fill='none' stroke='%239a6b1f' stroke-width='2'/%3E%3Ccircle cx='24' cy='23' r='7' fill='%23d6402b'/%3E%3Crect x='20' y='21.8' width='8' height='2.4' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M0 0h16v4H0z' fill='%23151515'/%3E%3Cpath d='M0 6h9v10H0z' fill='%231c3fc2'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
   <header>
-    <h1>잘못 나간 돈</h1>
-    <ol id="steps" class="steps" aria-label="차례">
-      <li>명단</li><li>처음 10명</li><li>지급</li><li>멈춤</li><li>되찾기</li><li>검산</li>
-    </ol>
+    <div id="say" class="say" tabindex="-1"></div>
+    <div class="do">
+      <button type="button" id="go" class="go" hidden></button>
+      <button type="button" id="other" class="other" hidden></button>
+    </div>
+    <p id="news" class="news" role="status"></p>
   </header>
 
   <main>
-    <section class="desk" aria-label="지급을 맡은 사람의 화면">
-      <p class="event"><b>첫 구매 고객 1만 원</b> <span id="event"></span></p>
-      <p class="label" id="big-label">받은 사람들이 이미 쓴 돈</p>
-      <p class="big" id="big"><output id="number">–</output><span id="unit">원</span></p>
-      <div class="bar" id="bar" role="img"></div>
-      <ul class="legend" id="legend"></ul>
-      <div class="next">
-        <div id="say" class="say" tabindex="-1"></div>
-        <div class="buttons">
-          <button type="button" id="go" class="primary" hidden></button>
-          <button type="button" id="other" hidden></button>
-        </div>
-      </div>
+    <section class="group">
+      <h2>받아야 할 사람 <span id="right-all"></span></h2>
+      <p>첫 구매 고객</p>
+      <ul id="right"></ul>
     </section>
+    <canvas id="right-dots" aria-hidden="true"></canvas>
 
-    <section class="wallet" aria-label="받은 사람 가운데 한 명의 화면">
-      <div class="who"><b>민지의 지갑</b><span id="usable"></span></div>
-      <div id="envelopes" class="envelopes"></div>
-      <div class="buttons">
+    <section class="group">
+      <h2>받으면 안 되는 사람 <span id="wrong-all"></span></h2>
+      <p>재구매 고객</p>
+      <ul id="wrong"></ul>
+    </section>
+    <div class="field" id="field">
+      <canvas id="wrong-dots" aria-hidden="true"></canvas>
+      <i class="pin" id="pin"></i>
+    </div>
+
+    <section class="wallet" id="wallet" aria-label="민지의 지갑">
+      <h2>그중 한 명, 민지의 지갑 <output id="usable"></output></h2>
+      <table id="envelopes"></table>
+      <div class="pay">
         <button type="button" data-pay="5000">5,000원 결제</button>
         <button type="button" data-pay="1000">1,000원 결제</button>
-        <button type="button" id="undo" disabled>방금 산 것 취소</button>
-        <button type="button" id="repay" hidden></button>
+        <button type="button" id="undo" aria-label="방금 산 것 취소" disabled>취소</button>
       </div>
-      <p id="answer" class="answer" aria-live="polite"></p>
-    </section>
-
-    <section class="list" aria-labelledby="deeds-title">
-      <h2 id="deeds-title">다른 손님들은 계속 사고 보냅니다</h2>
-      <ol id="deeds" class="deeds"></ol>
-    </section>
-
-    <section class="list" aria-labelledby="events-title">
-      <h2 id="events-title">누가 언제 무엇을 했나</h2>
-      <ol id="events" class="events"></ol>
+      <button type="button" id="repay" class="repay" hidden></button>
+      <p id="answer" aria-live="polite"></p>
     </section>
   </main>
+
+  <footer>
+    <section aria-labelledby="events-title">
+      <h2 id="events-title">누가 언제 무엇을 했나</h2>
+      <table id="events" class="events"></table>
+    </section>
+    <section aria-labelledby="deeds-title">
+      <h2 id="deeds-title">그동안에도 계속되는 결제와 송금</h2>
+      <table id="deeds"></table>
+    </section>
+  </footer>
 </body>
 </html>

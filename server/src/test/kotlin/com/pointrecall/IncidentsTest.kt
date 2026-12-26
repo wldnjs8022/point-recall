@@ -22,7 +22,7 @@ class IncidentsTest {
         refused(
             "삼성증권 2018", "1주에 1,000원 대신 1,000주", Plan(people, 2_810_000_000, 2_810_000_000),
             wrong = share(people, 2_810_000_000 * 39_800), Kind.TOTAL, Kind.EACH,
-            assumed = "주식을 그날 값인 한 주 39,800원으로 바꿔 넣었다. 모두 같은 금액을 받는다",
+            assumed = "계획한 28억 1,000만 원은 나간 주식 수에서 셈했다. 주식은 사고 전날 종가인 한 주 39,800원으로 바꿔 넣었다. 모두 같은 금액을 받는다",
         )
     }
 
@@ -60,7 +60,7 @@ class IncidentsTest {
     }
 
     @Test
-    fun `소상공인 손실보상금 2023, 계산이 틀렸다`() {
+    fun `소상공인 손실보상금 2021~2023, 계산이 틀렸다`() {
         val people = 57_583
         val lines = share(people, 53_020_000_000)
         val bank = bank("incident_formula", people)
@@ -72,7 +72,7 @@ class IncidentsTest {
         bank.auditor.audit()
         assertThat(bank.payouts.sample(payout)).hasSize(10)
         assertThat(bank.holds.active(payout)).describedAs("태어날 때 걸린 '시작 전'뿐이다").hasSize(1)
-        record("소상공인 손실보상금 2023", "계산이 틀려 5만 7,583곳에 530억 2,000만 원", "못 잡는다. 사람이 알아채고 멈춰야 한다", "사람이 멈출 때까지 나간 돈", "계획도 똑같이 틀린 계산으로 뽑았다. 모두 같은 금액을 받는다")
+        record("소상공인 손실보상금 2021~2023", "계산이 틀려 5만 7,583곳에 530억 2,000만 원", "못 잡는다. 사람이 알아채고 멈춰야 한다", "사람이 멈출 때까지 나간 돈", "계획도 똑같이 틀린 계산으로 뽑았다. 모두 같은 금액을 받는다")
     }
 
     /** [plan]대로 줄 것을 [wrong]으로 올렸다. 시작하지 못하고 한 푼도 나가지 않는다. */

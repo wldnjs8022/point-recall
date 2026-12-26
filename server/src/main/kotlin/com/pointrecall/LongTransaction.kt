@@ -11,7 +11,7 @@ import org.springframework.transaction.support.TransactionTemplate
  * 시간 제한(application.yml)을 푼다. 대신 다음 SQL을 보내지 않고 3초를 가만히 있으면 끊는다. 명단을 적용하는 일은 외래 키로 지갑을 잠가서,
  * 적용하던 서버가 굳으면 다른 지급의 "멈췄다"는 답까지 막기 때문이다.
  *
- * 한 줄마다 짝을 찾아다니는 계획(nested loop)은 고르지 못하게 한다. PostgreSQL은 방금 들어온 10만 줄을 아직 몰라서 이것이 빠른 줄 알고 고를
+ * 한 줄마다 짝을 찾아다니는 계획(nested loop)은 되도록 고르지 않게 한다. PostgreSQL은 방금 들어온 10만 줄을 아직 몰라서 이것이 빠른 줄 알고 고를
  * 때가 있는데, 그러면 10만 × 10만 번을 견준다.
  */
 @Component

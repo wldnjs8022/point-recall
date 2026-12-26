@@ -1,0 +1,43 @@
+# 노트북에서 docker compose up -d db 로 띄운 PostgreSQL에 붙는 로컬 개발용 기본값이다.
+server:
+  port: 8100
+  # 로컬 시연용 서버라서 이 컴퓨터 안에서만 접속할 수 있게 한다. compose는 컨테이너 안에서만 0.0.0.0으로 바꾼다.
+  address: 127.0.0.1
+
+spring:
+  application:
+    name: point-recall
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:postgresql://localhost:5435/recall
+    username: recall
+    password: recall
+    hikari:
+      maximum-pool-size: 20
+      # 빈 연결을 이만큼(밀리초) 기다려도 없으면 503으로 답한다.
+      connection-timeout: 1000
+      # 멈춤의 약속은 문장마다 새로 읽는 READ COMMITTED에서만 지켜진다(docs/design.md 5번). DB의 기본값에 맡기지 않는다.
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+      data-source-properties:
+        # 굳어 버린 서버가 지갑을 쥐고 있지 못하게 한다. 멈춤도 처리 중이던 일을 길어야 이만큼 기다린다.
+        options: -c lock_timeout=1s -c transaction_timeout=2s
+        connectTimeout: 3
+        socketTimeout: 60
+  flyway:
+    # 테이블을 바꾸는 일에는 위의 제한 시간을 걸지 않는다. 사용자를 따로 적어 두면 연결 풀을 쓰지 않고 새로 연결한다.
+    user: ${spring.datasource.username}
+    password: ${spring.datasource.password}
+
+recall:
+  # 봉투를 맞추는 일꾼 스레드의 수
+  workers: 4
+  # 원장과 봉투를 견주고 나서 다음 대사까지 쉬는 시간
+  audit-every: 5s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

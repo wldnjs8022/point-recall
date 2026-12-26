@@ -1,0 +1,46 @@
+package com.pointrecall
+
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
+import org.flywaydb.core.Flyway
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.jdbc.datasource.DriverManagerDataSource
+import org.testcontainers.postgresql.PostgreSQLContainer
+
+/** 테스트용 PostgreSQL. [fresh]를 부를 때마다 그 안에 새 데이터베이스를 하나 만든다. */
+class TestPostgres {
+    val server: PostgreSQLContainer = PostgreSQLContainer(IMAGE)
+        // 커밋한 때를 남기게 한다. "멈췄다"고 답한 뒤에 커밋한 돈이 없는지를 이것으로 본다(Bank.leaks).
+        .withCommand("postgres", "-c", "fsync=off", "-c", "track_commit_timestamp=on", "-c", "max_connections=300")
+        .apply { start() }
+
+    private val admin = JdbcClient.create(DriverManagerDataSource(server.jdbcUrl, server.username, server.password))
+
+    init {
+        admin.sql("CREATE DATABASE migrated").update()
+        Flyway.configure().dataSource(url("migrated"), server.username, server.password).load().migrate()
+    }
+
+    /** 실제 서버처럼 연결 풀을 쓴다. 제한 시간은 걸지 않는다. */
+    fun fresh(name: String, connections: Int = 20): HikariDataSource {
+        synchronized(this) { admin.sql("CREATE DATABASE $name TEMPLATE migrated").update() }
+        return HikariDataSource(HikariConfig().also {
+            it.jdbcUrl = url(name)
+            it.username = server.username
+            it.password = server.password
+            it.maximumPoolSize = connections
+        })
+    }
+
+    private fun url(database: String) = server.jdbcUrl.replaceFirst(Regex("/[^/?]+(\\?.*)?$"), "/$database")
+
+    companion object {
+        /** compose.yaml과 같은 이미지. */
+        const val IMAGE = "postgres:18.4"
+
+        /** 대부분의 테스트가 함께 쓰는 하나. */
+        val shared by lazy { TestPostgres() }
+
+        fun fresh(name: String, connections: Int = 20): HikariDataSource = shared.fresh(name, connections)
+    }
+}

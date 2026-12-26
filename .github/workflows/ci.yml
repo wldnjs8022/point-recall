@@ -28,6 +28,11 @@ jobs:
           java-version: 25
           cache: gradle
       - run: ./gradlew build
+      # 문서에 적은 순서의 수, 심은 버그, 사고 표가 방금 나온 것과 같은지, 표가 CSV와 같은지
+      - run: |
+          cp build/orders.csv build/planted-bugs.csv build/incidents.csv ../docs/results/
+          python3 ../docs/results/summary.py
+          git diff --exit-code ../docs/results
       - if: always()
         uses: actions/upload-artifact@v7
         with:

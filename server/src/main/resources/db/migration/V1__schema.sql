@@ -71,7 +71,7 @@ CREATE TABLE hold (
     CHECK ((released_by IS NULL) = (released_at IS NULL))
 );
 CREATE INDEX hold_on ON hold (payout) WHERE released_at IS NULL;
-CREATE INDEX hold_unsure ON hold (id) WHERE quiet_at IS NULL;
+CREATE INDEX hold_unsure ON hold (id) WHERE quiet_at IS NULL AND released_at IS NULL;
 
 -- 지갑에 돈이 들어올 때마다 생기는 봉투. 돈을 움직이는 코드는 com.pointrecall.ledger.Ledger에만 있다.
 CREATE TABLE envelope (
@@ -110,7 +110,6 @@ CREATE TABLE request (
     CHECK ((kind = 'REPAY') = (payout IS NOT NULL)),
     CHECK ((kind = 'CANCEL') = (cancels IS NOT NULL))
 );
-CREATE INDEX request_by_wallet ON request (wallet, at);
 
 -- 원장. 돈이 움직일 때마다 한 줄. 지갑 밖(회사, 가게)은 비워 둔다.
 CREATE TABLE transfer (
@@ -129,8 +128,6 @@ CREATE TABLE transfer (
         ELSE false
     END)
 );
-CREATE INDEX transfer_src ON transfer (src);
-CREATE INDEX transfer_dst ON transfer (dst);
 CREATE INDEX transfer_request ON transfer (request);
 CREATE INDEX transfer_at ON transfer USING brin (at);
 

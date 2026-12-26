@@ -54,6 +54,22 @@ class HoldsTest {
         assertThat(bank.holds.active(payout).single().quietAt).isNotNull()
     }
 
+    /** 풀린 뒤에 "멈췄다"고 적으면, 그 뒤로 제대로 나간 돈이 샌 돈으로 보인다. */
+    @Test
+    fun `확인하기 전에 풀었으면 멈췄다고 적지 않는다`() {
+        bank.wallets.create(listOf(5, 6), 0)
+        val payout = bank.paid(5L to 1_000, 6L to 1_000)
+        database.connection.use { paying ->
+            paying.autoCommit = false
+            paying.createStatement().use { it.execute("SELECT id FROM wallet WHERE id = 5 FOR NO KEY UPDATE") }
+            bank.holds.place(payout, "잘못 눌렀다", "담당", wait = Duration.ZERO)
+            bank.release(payout)
+            paying.commit()
+        }
+        bank.holds.confirmLeft()
+        assertThat(bank.holds.all(payout).last().quietAt).isNull()
+    }
+
     /** 명단 10만 줄을 올리거나 통계를 내는 일은 몇 초씩 걸린다. 같은 PostgreSQL을 쓰는 다른 프로그램의 일도 그렇다. */
     @Test
     fun `지갑을 잠그지 않은 긴 일은 기다리지 않는다`() {

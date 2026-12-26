@@ -81,7 +81,7 @@ class ApiTest @Autowired constructor(
         until { wallet(4)["usable"].asLong() == 15_000L }
         val check = get("/check").json()
         assertThat(listOf("different", "mismatched", "leaked").map { check[it].asInt() }).containsExactly(0, 0, 0)
-        assertThat(payout(payout)["events"].all("what")).startsWith("지급을 만들었다", "명단 1을 올렸다", "명단 2을 올렸다", "명단 2을 적용했다", "시작했다")
+        assertThat(payout(payout)["events"].all("what")).startsWith("지급을 만들었다", "1번 명단을 올렸다", "2번 명단을 올렸다", "2번 명단을 적용했다", "시작했다")
     }
 
     @Test

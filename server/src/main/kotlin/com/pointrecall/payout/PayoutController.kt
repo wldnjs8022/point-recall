@@ -56,9 +56,8 @@ class PayoutController(private val payouts: Payouts, private val holds: Holds, p
         return reader.read(payout)
     }
 
-    /** 처음 열 명에게만 주고, 그 열 명을 돌려준다. */
     @PostMapping("/{payout}/sample")
-    fun sample(@PathVariable payout: Long): List<Line> = payouts.sample(payout).map { Line(it.wallet, it.due) }
+    fun sample(@PathVariable payout: Long): List<Line> = payouts.sample(payout)
 
     /** 멈춘 것까지 확인했으면 200, 새로 나가는 돈은 막았지만 하던 일이 아직 남았으면 202로 답한다. */
     @PostMapping("/{payout}/holds")

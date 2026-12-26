@@ -88,8 +88,8 @@ class PayoutReader(private val db: JdbcClient, private val payouts: Payouts, pri
         }
         add(payout.createdAt, payout.createdBy, "지급을 만들었다")
         for (roster in rosters) {
-            add(roster.uploadedAt, roster.uploadedBy, "명단 ${roster.no}을 올렸다")
-            add(roster.appliedAt, roster.approvedBy, "명단 ${roster.no}을 적용했다")
+            add(roster.uploadedAt, roster.uploadedBy, "${roster.no}번 명단을 올렸다")
+            add(roster.appliedAt, roster.approvedBy, "${roster.no}번 명단을 적용했다")
         }
         for (hold in holds) {
             if (hold != holds.first()) add(hold.placedAt, hold.placedBy, "멈췄다: ${hold.reason}")

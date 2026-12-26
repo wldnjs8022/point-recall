@@ -17,6 +17,8 @@ const $ = id => document.getElementById(id);
 const won = n => `${n.toLocaleString('ko-KR')}원`;
 const people = n => `${n.toLocaleString('ko-KR')}명`;
 const newKey = () => crypto.randomUUID();
+/** 사람이 적은 글을 HTML에 넣을 때 쓴다. */
+const safe = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt()};`);
 
 /** 큰 금액은 만 원까지만 읽는다. 6억 9,543만 원 */
 function man(n) {
@@ -188,7 +190,7 @@ function drawDesk() {
   $('bar').replaceChildren(...parts.map(([kind, , amount]) => element('i', { className: kind, style: `flex-grow:${amount}` })));
   $('legend').innerHTML = parts.map(([kind, name, amount]) => `<li><i class="${kind}"></i>${name} <b>${man(amount)}</b></li>`).join('');
 
-  $('say').innerHTML = say(view) + (state.error ? `<p class="bad">${state.error}</p>` : '');
+  $('say').innerHTML = say(view) + (state.error ? `<p class="bad">${safe(state.error)}</p>` : '');
   label($('go'), go);
   $('go').classList.toggle('stop', go?.[1] === 'stop');
   label($('other'), other);
@@ -224,7 +226,7 @@ function drawWallet(wallet) {
   $('envelopes').innerHTML = shown.map(({ payout: from, title, usable, frozen, owed, taken }) => {
     const left = usable + frozen;
     const kind = from === undefined ? 'own' : frozen > 0 ? 'frozen' : left === 0 ? 'empty' : '';
-    return `<div class="envelope ${kind}"><span class="from">${title ?? '제 돈'}</span>${kind === 'frozen' ? '<span class="stamp">확인 중</span>' : ''}
+    return `<div class="envelope ${kind}"><span class="from">${safe(title ?? '제 돈')}</span>${kind === 'frozen' ? '<span class="stamp">확인 중</span>' : ''}
       ${owed ? `<span class="owed">갚을 돈 ${won(owed)}</span>` : left === 0 ? `<span class="from">${won(taken)}을 되찾아 갔습니다</span>` : `<b>${won(left)}</b>`}</div>`;
   }).join('');
   const debt = wallet.envelopes.find(envelope => envelope.owed > 0);
@@ -276,12 +278,12 @@ function drawDeeds(fresh) {
   const newest = [...deeds.values()].sort((a, b) => b.at.localeCompare(a.at));
   for (const old of newest.splice(60)) deeds.delete(old.key);
   $('deeds').innerHTML = newest.slice(0, ROWS).map(({ wallet, to, kind, amount, refused }) =>
-    `<li><span class="n">${wallet}번</span><span>${to ? `${to}번에게 ` : ''}${won(amount)} ${VERBS[kind]}</span>${refused ? `<span class="why">거절: ${refused}</span>` : ''}</li>`).join('');
+    `<li><span class="n">${wallet}번</span><span>${to ? `${to}번에게 ` : ''}${won(amount)} ${VERBS[kind]}</span>${refused ? `<span class="why">거절: ${safe(refused)}</span>` : ''}</li>`).join('');
 }
 
 function drawEvents(view) {
   $('events').innerHTML = (view?.events ?? []).slice(-ROWS).toReversed().map(({ at, by, what }) =>
-    `<li><time>${new Date(at).toTimeString().slice(0, 8)}</time><span class="by">${by}</span><span class="what">${what}</span></li>`).join('');
+    `<li><time>${new Date(at).toTimeString().slice(0, 8)}</time><span class="by">${safe(by)}</span><span class="what">${safe(what)}</span></li>`).join('');
 }
 
 function element(tag, props) {

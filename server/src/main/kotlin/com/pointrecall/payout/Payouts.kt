@@ -1,7 +1,6 @@
 package com.pointrecall.payout
 
 import com.pointrecall.LongTransaction
-import com.pointrecall.ledger.Envelope
 import com.pointrecall.ledger.Ledger
 import com.pointrecall.ledger.Ledger.Unsettled
 import com.pointrecall.web.Rejected
@@ -185,16 +184,17 @@ class Payouts(
         }
     }
 
-    /**
-     * 처음 열 명에게만 준다. 멈춘 채로 주므로 받은 사람이 아직 쓸 수 없다. 이미 줬으면 아무것도 하지 않는다.
-     */
-    fun sample(payout: Long): List<Envelope> = tx.execute {
+    /** 처음 열 명에게만 주고 누구에게 얼마를 줬는지 돌려준다. 멈춘 채로 주므로 받은 사람이 아직 쓸 수 없다. 이미 줬으면 돌려주기만 한다. */
+    fun sample(payout: Long): List<Line> = tx.execute {
         lock(payout)
-        if (anyGiven(payout)) return@execute emptyList()
-        val wallets = ledger.lockUnsettled(payout, Unsettled.SHORT, SAMPLE)
-        // 아직 아무도 받지 않았으니 '시작 전'은 걸려 있다. 하나가 더 있으면 사람이 따로 멈춘 것이라, 열 명에게도 주지 않는다.
-        if (holds.active(payout).size > 1) throw Rejected(Reason.ON_HOLD, "지급이 멈춰 있습니다")
-        settler.settle(wallets)
+        if (!anyGiven(payout)) {
+            val wallets = ledger.lockUnsettled(payout, Unsettled.SHORT, SAMPLE)
+            // 아직 아무도 받지 않았으니 '시작 전'은 걸려 있다. 하나가 더 있으면 사람이 따로 멈춘 것이라, 열 명에게도 주지 않는다.
+            if (holds.active(payout).size > 1) throw Rejected(Reason.ON_HOLD, "지급이 멈춰 있습니다")
+            settler.settle(wallets)
+        }
+        db.sql("SELECT wallet, given FROM envelope WHERE payout = ? AND given > 0 ORDER BY wallet LIMIT ?").params(payout, SAMPLE)
+            .query { row, _ -> Line(row.getLong("wallet"), row.getLong("given")) }.list()
     }
 
     /** 멈춤을 푼다. [seen]은 화면에서 본 멈춤이다. 그사이 새로 걸린 것은 풀지 않는다. */

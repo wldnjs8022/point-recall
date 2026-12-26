@@ -52,7 +52,7 @@ class Holds(private val db: JdbcClient) {
     /** 확인을 마치지 못하고 죽은 서버가 남긴 멈춤을 이어서 확인한다. fixedDelay로 하면 대사와 한 스레드를 나눠 써서 대사가 길 때 함께 늦는다. */
     @Scheduled(fixedRate = 1_000)
     fun confirmLeft() {
-        val left = db.sql("SELECT id FROM hold WHERE quiet_at IS NULL").query { row, _ -> row.getLong("id") }.list()
+        val left = db.sql("SELECT id FROM hold WHERE quiet_at IS NULL AND released_at IS NULL").query { row, _ -> row.getLong("id") }.list()
         if (left.isNotEmpty() && moversEnded(Duration.ofSeconds(1))) confirm(left)
     }
 
@@ -79,8 +79,10 @@ class Holds(private val db: JdbcClient) {
         return movers.isEmpty()
     }
 
+    /** 그사이 풀렸으면 적지 않는다. 풀린 뒤에 "멈췄다"고 적으면, 그동안 제대로 나간 돈이 샌 돈으로 보인다. */
     private fun confirm(holds: List<Long>) {
-        db.sql("UPDATE hold SET quiet_at = clock_timestamp() WHERE id = ANY (?) AND quiet_at IS NULL").param(holds.toLongArray()).update()
+        db.sql("UPDATE hold SET quiet_at = clock_timestamp() WHERE id = ANY (?) AND quiet_at IS NULL AND released_at IS NULL")
+            .param(holds.toLongArray()).update()
     }
 
     private fun hold(row: ResultSet, @Suppress("UNUSED_PARAMETER") index: Int) = Hold(

@@ -29,8 +29,9 @@ class PayoutsTest {
         assertThat(tooEarly.message).contains("열 명에게 먼저")
         assertThat(bank.holds.active(payout)).hasSize(1)
 
-        assertThat(payouts.sample(payout).map { it.wallet }).isEqualTo(people.take(10))
-        assertThat(payouts.sample(payout)).describedAs("두 번 눌러도 열 명이다").isEmpty()
+        val ten = people.take(10).map { Line(it, 1_000) }
+        assertThat(payouts.sample(payout)).isEqualTo(ten)
+        assertThat(payouts.sample(payout)).describedAs("답을 못 받아 다시 눌러도 같은 열 명이다").isEqualTo(ten)
         assertThat(people.count { bank.envelope(payout, it).given > 0 }).isEqualTo(10)
         assertThat(notEnough { bank.wallets.pay("$payout-아직", people.first(), 1) }).isEqualTo(mapOf("usable" to 0L, "frozen" to 1_000L))
 

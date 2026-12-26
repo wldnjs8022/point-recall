@@ -100,22 +100,11 @@ class Bank(val dataSource: DataSource, holds: (JdbcClient, TransactionTemplate) 
             row.getLong("wallet") to "처음부터 맞게 줬으면 ${row.getLong("should")}원인데 ${row.getLong("has")}원"
         }.list()
 
-    /**
-     * "멈췄다"고 답한 때부터 풀릴 때까지 그 지급의 봉투에서 움직인 돈. 비어 있어야 한다. 취소한 돈이 돌아오는 것은 괜찮다.
-     *
-     * 언제 적었는지가 아니라 언제 커밋했는지를 본다. 적고 나서 늦게 커밋한 것이 바로 찾으려는 것이기 때문이다. 처음 열 명에게 주는 것은 '시작
-     * 전'에 하는 일이라 뺀다(번호표가 0인 멈춤이다).
-     */
+    /** "멈췄다"고 답한 때부터 풀릴 때까지 그 지급의 봉투에서 움직인 돈. 비어 있어야 한다. */
     fun leaks(): List<Pair<Long, String>> =
-        db.sql(
-            """
-            SELECT e.wallet, format('지급 %s: 멈췄다고 답한 뒤에 %s %s원', e.payout, t.kind, t.amount) AS leak
-            FROM transfer t JOIN envelope e ON e.id IN (t.src, t.dst) JOIN hold h ON h.payout = e.payout
-            WHERE t.kind <> 'CANCEL' AND h.ticket <> '0' AND pg_xact_commit_timestamp(t.xmin) > h.quiet_at
-              AND (h.released_at IS NULL OR pg_xact_commit_timestamp(t.xmin) < pg_xact_commit_timestamp(h.xmin))
-            ORDER BY t.id
-            """
-        ).query { row, _ -> row.getLong("wallet") to row.getString("leak") }.list()
+        db.sql("SELECT * FROM leak ORDER BY payout, wallet").query { row, _ ->
+            row.getLong("wallet") to "지급 ${row.getLong("payout")}: 멈췄다고 답한 뒤에 ${row.getString("kind")} ${row.getLong("amount")}원"
+        }.list()
 
     /** 다 맞췄고, 모든 사람이 처음부터 맞게 받은 것과 같고, 멈춘 돈은 움직인 적이 없다. */
     fun assertRight() {

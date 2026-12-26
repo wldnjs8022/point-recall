@@ -6,6 +6,7 @@ import com.pointrecall.ledger.Ledger
 import com.pointrecall.ledger.Ledger.Unsettled
 import com.pointrecall.web.Rejected
 import com.pointrecall.web.Rejected.Reason
+import com.pointrecall.web.won
 import java.sql.ResultSet
 import java.time.OffsetDateTime
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -68,9 +69,9 @@ class Payouts(
         return buildList {
             // 처음 적용하는 명단은 계획과 똑같아야 한다. 고친 명단은 계획을 넘지만 않으면 된다.
             fun differs(actual: Long, planned: Long) = if (first) actual != planned else actual > planned
-            if (differs(people.toLong(), plan.people.toLong())) add(Problem(Problem.Kind.PEOPLE, "계획은 ${plan.people}명인데 명단은 ${people}명입니다"))
-            if (differs(total, plan.total)) add(Problem(Problem.Kind.TOTAL, "계획은 모두 ${plan.total}원인데 명단은 ${total}원입니다"))
-            if (each > plan.each) add(Problem(Problem.Kind.EACH, "한 사람에게 ${plan.each}원까지인데 ${each}원이 있습니다"))
+            if (differs(people.toLong(), plan.people.toLong())) add(Problem(Problem.Kind.PEOPLE, "계획은 %,d명인데 명단은 %,d명입니다".format(plan.people, people)))
+            if (differs(total, plan.total)) add(Problem(Problem.Kind.TOTAL, "계획은 모두 ${plan.total.won()}인데 명단은 ${total.won()}입니다"))
+            if (each > plan.each) add(Problem(Problem.Kind.EACH, "한 사람에게 ${plan.each.won()}까지인데 ${each.won()}이 있습니다"))
             addAll(strangers(payout, no))
             addAll(missing(payout, no))
             if (first) addAll(overlaps(payout, no, people))
@@ -198,7 +199,7 @@ class Payouts(
     fun correct(payout: Long, wallet: Long, due: Long, reason: String, by: String): Unit = tx.execute {
         val plan = find(payout).plan
         if (due < 0) throw Rejected(Reason.BAD_REQUEST, "금액은 0원보다 적을 수 없습니다")
-        if (due > plan.each) throw Rejected(Reason.ROSTER_PROBLEM, "한 사람에게 ${plan.each}원까지입니다")
+        if (due > plan.each) throw Rejected(Reason.ROSTER_PROBLEM, "한 사람에게 ${plan.each.won()}까지입니다")
         ledger.lock(wallet) ?: throw Rejected(Reason.NOT_FOUND, "${wallet}번 지갑이 없습니다")
         val was = db.sql("UPDATE envelope SET due = ? WHERE payout = ? AND wallet = ? RETURNING old.due")
             .params(due, payout, wallet).query(Long::class.java).optional()

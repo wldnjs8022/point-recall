@@ -1,5 +1,5 @@
--- 대사. 봉투에 적힌 숫자를 믿지 않고 원장과 명단만으로 처음부터 다시 센다.
--- 서버(com.pointrecall.audit.Auditor), 테스트, 실험이 모두 이것을 쓴다. psql에서도 부를 수 있다.
+-- 대사와 검산. 봉투에 적힌 숫자를 믿지 않고 원장과 명단만으로 처음부터 다시 센다.
+-- 서버(com.pointrecall.audit), 테스트, 실험이 모두 이것을 쓴다. psql에서도 부를 수 있다.
 
 -- 원장에서 다시 센 봉투의 숫자.
 CREATE VIEW ledger_sum AS
@@ -66,3 +66,14 @@ WITH moved AS (
 SELECT w.id AS wallet, coalesce(n.amount, 0)::bigint AS has, (coalesce(m.amount, 0) + coalesce(r.amount, 0))::bigint AS should,
        coalesce(n.settled, true) AS settled
 FROM wallet w LEFT JOIN now n ON n.wallet = w.id LEFT JOIN moved m ON m.wallet = w.id LEFT JOIN rightly r ON r.wallet = w.id;
+
+-- "멈췄다"고 답한 때(quiet_at)부터 풀릴 때까지 그 지급의 봉투에서 움직인 돈. 한 줄도 나오지 않아야 한다.
+-- 언제 적었는지가 아니라 언제 커밋했는지를 본다. 적어 놓고 늦게 커밋한 것이 바로 찾으려는 것이기 때문이다. 그래서 DB의 track_commit_timestamp가
+-- 켜져 있어야 한다. 취소한 돈이 돌아오는 것은 괜찮다. 처음 열 명에게 주는 것은 '시작 전'(번호표 0)에 하는 일이라 뺀다.
+CREATE VIEW leak AS
+SELECT h.payout, h.id AS hold, e.wallet, t.kind, t.amount
+FROM hold h
+JOIN transfer t ON t.at BETWEEN h.quiet_at - interval '10 seconds' AND coalesce(h.released_at, 'infinity') + interval '10 seconds'
+JOIN envelope e ON e.payout = h.payout AND e.id IN (t.src, t.dst)
+WHERE h.ticket <> '0' AND t.kind <> 'CANCEL' AND pg_xact_commit_timestamp(t.xmin) > h.quiet_at
+  AND (h.released_at IS NULL OR pg_xact_commit_timestamp(t.xmin) < pg_xact_commit_timestamp(h.xmin));

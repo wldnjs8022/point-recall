@@ -5,7 +5,7 @@ import kotlin.concurrent.thread
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.SmartLifecycle
-import org.springframework.dao.DataAccessException
+import org.springframework.core.NestedExceptionUtils
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Component
 
@@ -41,9 +41,9 @@ class Worker(
         while (running) {
             val rest = try {
                 round()
-            } catch (e: DataAccessException) {
-                // 맞추지 못한 봉투는 그대로 남아 있으니 다음에 다시 집으면 된다.
-                log.warn("봉투를 맞추지 못했다. 다시 한다: {}", e.mostSpecificCause.message)
+            } catch (e: RuntimeException) {
+                // DB가 끊기든 무엇이든 여기서 스레드가 죽으면 안 된다. 맞추지 못한 봉투는 그대로 남아 있으니 다음에 다시 집으면 된다.
+                log.warn("봉투를 맞추지 못했다. 다시 한다: {}", NestedExceptionUtils.getMostSpecificCause(e).message)
                 1_000
             }
             if (rest > 0) Thread.sleep(rest)

@@ -8,6 +8,7 @@ import com.pointrecall.ledger.Move.Kind
 import com.pointrecall.ledger.draw
 import com.pointrecall.web.Rejected
 import com.pointrecall.web.Rejected.Reason
+import com.pointrecall.web.won
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Service
@@ -69,7 +70,7 @@ class Wallets(
             }
             val envelope = ledger.from(locked, payout)
             val owed = envelope?.owed ?: 0
-            if (amount > owed) throw Rejected(Reason.BAD_REQUEST, "갚을 돈은 ${owed}원입니다", mapOf("owed" to owed))
+            if (amount > owed) throw Rejected(Reason.BAD_REQUEST, "갚을 돈은 ${owed.won()}입니다", mapOf("owed" to owed))
             draw(locked, amount).map { (from, part) -> Move(Kind.REPAY, from.id, envelope!!.id, part) }
         }
 
@@ -78,6 +79,7 @@ class Wallets(
      */
     private fun once(request: Request, moves: (LockedWallet) -> List<Move>): Request {
         if (request.amount <= 0) throw Rejected(Reason.BAD_REQUEST, "금액은 1원보다 적을 수 없습니다")
+        if (request.key.length !in 1..100) throw Rejected(Reason.BAD_REQUEST, "요청 번호는 100자까지입니다")
         return try {
             tx.execute {
                 val wallet = ledger.lock(request.wallet)
@@ -104,8 +106,8 @@ class Wallets(
                 .param(wallet.id).query(Long::class.java).single() - enough
             throw Rejected(
                 Reason.NOT_ENOUGH,
-                if (frozen > 0) "쓸 수 있는 돈은 ${enough}원입니다. ${frozen}원은 확인하는 중이라 쓸 수 없습니다"
-                else "쓸 수 있는 돈은 ${enough}원입니다",
+                if (frozen > 0) "쓸 수 있는 돈은 ${enough.won()}입니다. ${frozen.won()}은 확인하는 중이라 쓸 수 없습니다"
+                else "쓸 수 있는 돈은 ${enough.won()}입니다",
                 mapOf("usable" to enough, "frozen" to frozen),
             )
         }

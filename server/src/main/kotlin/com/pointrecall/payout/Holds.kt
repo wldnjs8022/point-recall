@@ -55,8 +55,8 @@ class Holds(private val db: JdbcClient) {
         }
     }
 
-    /** 확인을 마치지 못하고 죽은 서버가 남긴 멈춤을 이어서 확인한다. */
-    @Scheduled(fixedDelay = 1_000)
+    /** 확인을 마치지 못하고 죽은 서버가 남긴 멈춤을 이어서 확인한다. fixedDelay로 하면 대사와 한 스레드를 나눠 써서 대사가 길 때 함께 늦는다. */
+    @Scheduled(fixedRate = 1_000)
     fun confirmLeft() {
         val left = db.sql("SELECT EXISTS (SELECT 1 FROM hold WHERE quiet_at IS NULL)").query(Boolean::class.java).single()
         if (left) {

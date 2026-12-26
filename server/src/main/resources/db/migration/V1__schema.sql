@@ -134,6 +134,7 @@ CREATE TABLE transfer (
 CREATE INDEX transfer_src ON transfer (src);
 CREATE INDEX transfer_dst ON transfer (dst);
 CREATE INDEX transfer_request ON transfer (request);
+CREATE INDEX transfer_at ON transfer USING brin (at);
 
 CREATE FUNCTION refuse_change() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

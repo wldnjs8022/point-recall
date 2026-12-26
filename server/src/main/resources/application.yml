@@ -25,6 +25,8 @@ spring:
         options: -c lock_timeout=1s -c transaction_timeout=2s
         connectTimeout: 3
         socketTimeout: 60
+  jackson:
+    default-property-inclusion: non_null
   flyway:
     # 테이블을 바꾸는 일에는 위의 제한 시간을 걸지 않는다. 사용자를 따로 적어 두면 연결 풀을 쓰지 않고 새로 연결한다.
     user: ${spring.datasource.username}

@@ -2,9 +2,14 @@ package com.pointrecall.payout
 
 import com.pointrecall.Bank
 import com.pointrecall.TestPostgres
+import java.sql.Connection
+import java.sql.SQLTransientConnectionException
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.springframework.jdbc.datasource.DelegatingDataSource
 
 class WorkerTest {
 
@@ -56,6 +61,37 @@ class WorkerTest {
             other.commit()
         }
         assertThat(worker.turn(payout)).isTrue()
+    }
+
+    @Test
+    fun `DB 연결이 끊겨도 일꾼은 죽지 않고 이어서 한다`() {
+        bank.wallets.create(listOf(20_001), 0)
+        val payout = bank.applied(20_001L to 1_000)
+        bank.payouts.sample(payout)
+        bank.release(payout)
+        bank.corrected(payout, 20_001L to 0)
+
+        // 할 일을 찾는 첫 연결은 되고, 트랜잭션을 여는 둘째 연결은 끊긴다. 이때는 DataAccessException이 아니라 TransactionException이 나온다.
+        val broken = CountDownLatch(3)
+        val flaky = object : DelegatingDataSource(database) {
+            private var asked = 0
+            override fun getConnection(): Connection {
+                if (broken.count > 0 && ++asked % 2 == 0) {
+                    broken.countDown()
+                    throw SQLTransientConnectionException("끊김")
+                }
+                return super.getConnection()
+            }
+        }
+        val worker = Bank(flaky).let { Worker(it.db, it.settler, workers = 1) }
+        worker.start()
+        try {
+            assertThat(broken.await(5, TimeUnit.SECONDS)).describedAs("세 번 끊겨도 다시 한다").isTrue()
+            untilDone(payout)
+        } finally {
+            worker.stop()
+        }
+        bank.assertRight()
     }
 
     private fun given(payout: Long): Int =

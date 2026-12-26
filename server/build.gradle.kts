@@ -38,10 +38,27 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-testcontainers")
     testImplementation("org.testcontainers:testcontainers-postgresql")
     testImplementation("org.postgresql:postgresql")
+    // 실험에서 견줄 상대로만 쓴다.
+    testImplementation("org.springframework.batch:spring-batch-core")
 }
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
         excludeTags("lab")
     }
+}
+
+// 실험. ./gradlew lab --tests '*StopLab*' 처럼 하나씩 돌린다. 결과는 docs/results에 CSV로 남는다.
+tasks.register<Test>("lab") {
+    val jar = tasks.bootJar.flatMap { it.archiveFile }
+    dependsOn(tasks.bootJar)
+    doFirst { systemProperty("recall.jar", jar.get().asFile.path) }
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform {
+        includeTags("lab")
+    }
+    maxHeapSize = "2g"
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
 }

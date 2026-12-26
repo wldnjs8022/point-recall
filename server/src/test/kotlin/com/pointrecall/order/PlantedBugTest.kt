@@ -1,6 +1,8 @@
 package com.pointrecall.order
 
 import com.pointrecall.Bank
+import com.pointrecall.ledger.Envelope
+import com.pointrecall.ledger.Ledger
 import com.pointrecall.payout.Hold
 import com.pointrecall.payout.Holds
 import java.io.File
@@ -28,7 +30,9 @@ class PlantedBugTest {
     @ParameterizedTest(name = "{0}")
     @EnumSource
     fun `심은 버그를 찾아낸다`(bug: Bug) {
-        val found = Overlap.on { overlap -> overlap.every(bug.setting, bug.works, bug::rewrite, bug.bank) }
+        // 요청을 적는 SQL은 지갑을 잠근 뒤라야 앞의 SQL에 붙여도 된다. 여기서는 잠그지 않는 코드도 돌린다.
+        val quiet = { sql: String -> Overlap.quiet(sql) && "INSERT INTO request" !in sql }
+        val found = Overlap.every(bug.setting, bug.works, bug::rewrite, quiet, bug.bank)
 
         assertThat(bug.planted).describedAs("바꿀 SQL이 코드에 그대로 있다").isTrue()
         assertThat(found.wrong).describedAs(bug.title).anySatisfy { assertThat(it).contains(bug.symptom) }
@@ -69,32 +73,29 @@ enum class Bug(
     ),
     NO_WAITING(
         "하던 일을 기다리지 않고 멈췄다고 답한다", LEAK, Setting.FLOWING, listOf(Work.PAY, Work.HOLD),
-        mapOf("AND ticket <= pg_snapshot_xmin(pg_current_snapshot())" to ""),
+        mapOf("FROM pg_locks WHERE relation" to "FROM pg_locks WHERE false AND relation"),
     ),
-    XMAX(
-        "xmin 대신 xmax를 본다", LEAK, Setting.FLOWING, listOf(Work.PAY, Work.HOLD),
-        mapOf("pg_snapshot_xmin" to "pg_snapshot_xmax"),
+    EARLY_LOOK(
+        "멈춤을 커밋하기 전에 하던 일을 찾는다", LEAK, Setting.FLOWING, listOf(Work.PAY, Work.HOLD),
+        bank = { Bank(it, holds = ::EarlyLook) },
     ),
-    EARLY_TICKET(
-        "번호표를 멈춤과 한 트랜잭션에서 받는다", LEAK, Setting.FLOWING, listOf(Work.PAY, Work.HOLD),
-        bank = { Bank(it, ::EarlyTicket) },
+    EARLY_CHECK(
+        "쓸 봉투를 먼저 고르고 지갑을 잠근다", LEAK, Setting.FLOWING, listOf(Work.PAY, Work.HOLD),
+        bank = { Bank(it, ledger = ::EarlyCheck) },
     ),
-    ONE_STATEMENT(
-        "지갑 잠그기와 멈춤 보기를 한 문장으로 합친다", LEAK, Setting.FLOWING, listOf(Work.PAY_TOO_MUCH, Work.PAY, Work.HOLD),
+    ENVELOPE_LOCK(
+        "결제할 때 지갑 대신 봉투를 잠근다", LEAK, Setting.FLOWING, listOf(Work.PAY, Work.HOLD),
         mapOf(
-            "SELECT id, pg_current_xact_id() FROM wallet WHERE id = ? FOR NO KEY UPDATE" to "SELECT id FROM wallet WHERE id = ?",
-            "SELECT e.* FROM envelope e\n            WHERE e.wallet = ?" to "SELECT e.* FROM wallet w JOIN envelope e ON e.wallet = w.id WHERE w.id = ?",
-            "ORDER BY e.payout IS NULL, e.id" to "ORDER BY e.payout IS NULL, e.id FOR NO KEY UPDATE OF w",
+            "FROM wallet WHERE id = ? FOR NO KEY UPDATE" to "FROM wallet WHERE id = ?",
+            "ORDER BY e.payout IS NULL, e.id" to "ORDER BY e.payout IS NULL, e.id FOR NO KEY UPDATE OF e",
         ),
     ),
     REPEATABLE_READ(
-        "번호를 따로 받지 않고 격리 수준을 REPEATABLE READ로 높인다", LEAK, Setting.FLOWING, listOf(Work.PAY_TOO_MUCH, Work.PAY, Work.HOLD),
-        mapOf("SELECT id, pg_current_xact_id() FROM wallet" to "SELECT id FROM wallet"),
+        "격리 수준을 REPEATABLE READ로 높인다", LEAK, Setting.NOT_STARTED, listOf(Work.SAMPLE, Work.HOLD),
         bank = { Bank(Isolated(it, Connection.TRANSACTION_REPEATABLE_READ)) },
     ),
     SERIALIZABLE(
-        "번호를 따로 받지 않고 격리 수준을 SERIALIZABLE로 높인다", LEAK, Setting.FLOWING, listOf(Work.PAY_TOO_MUCH, Work.PAY, Work.HOLD),
-        mapOf("SELECT id, pg_current_xact_id() FROM wallet" to "SELECT id FROM wallet"),
+        "격리 수준을 SERIALIZABLE로 높인다", LEAK, Setting.NOT_STARTED, listOf(Work.SAMPLE, Work.HOLD),
         bank = { Bank(Isolated(it, Connection.TRANSACTION_SERIALIZABLE)) },
     ),
     RELEASE_ALL(
@@ -107,7 +108,7 @@ enum class Bug(
     ),
     UNLOCKED_SETTLER(
         "되찾을 때 지갑을 잠그지 않는다", "envelope_remaining_check", Setting.TAKING_BACK, listOf(Work.TAKE, Work.TAKE),
-        mapOf("FOR NO KEY UPDATE OF w SKIP LOCKED" to ""),
+        mapOf("FOR NO KEY UPDATE SKIP LOCKED" to ""),
     ),
     LOCKED_RECEIVER(
         "송금할 때 받는 사람의 지갑도 잠근다", "deadlock detected", Setting.FLOWING, listOf(Work.SEND, Work.RECEIVE),
@@ -136,18 +137,31 @@ private class Isolated(target: DataSource, private val level: Int) : DelegatingD
     override fun getConnection(): Connection = super.getConnection().also { it.transactionIsolation = level }
 }
 
-/** 멈춤을 넣는 트랜잭션의 번호를 번호표로 쓴다. 그 번호를 받고 커밋하기까지 사이에 시작한 결제를 놓친다. */
-private class EarlyTicket(private val db: JdbcClient, private val tx: TransactionTemplate) : Holds(db) {
+/** 잠그기 전에 본 봉투를 그대로 쓴다. 보고 나서 잠그기까지 사이에 "멈췄다"는 답이 나간 것을 놓친다. */
+private class EarlyCheck(db: JdbcClient) : Ledger(db) {
+    private val chosen = ThreadLocal<List<Envelope>>()
+
+    override fun lock(wallet: Long): LockedWallet? {
+        chosen.set(super.usable(LockedWallet(wallet)))
+        return super.lock(wallet)
+    }
+
+    override fun usable(wallet: LockedWallet): List<Envelope> = chosen.get()
+}
+
+/** 멈춤을 넣는 트랜잭션 안에서 하던 일을 찾는다. 찾고 나서 커밋하기까지 사이에 시작한 결제를 놓친다. */
+private class EarlyLook(private val db: JdbcClient, private val tx: TransactionTemplate) : Holds(db) {
     override fun place(payout: Long, reason: String, by: String, wait: Duration): Hold {
-        val id = tx.execute {
-            db.sql("INSERT INTO hold (payout, reason, placed_by, ticket) VALUES (?, ?, ?, pg_current_xact_id()) RETURNING id")
-                .params(payout, reason, by).query(Long::class.java).single()
+        val (id, movers) = tx.execute {
+            db.sql("INSERT INTO hold (payout, reason, placed_by) VALUES (?, ?, ?) RETURNING id").params(payout, reason, by).query(Long::class.java).single() to
+                db.sql("SELECT virtualtransaction FROM pg_locks WHERE $ON_WALLET").query { row, _ -> row.getString(1) }.list()
         }
-        while (true) {
-            db.sql("UPDATE hold SET quiet_at = clock_timestamp() WHERE quiet_at IS NULL AND ticket <= pg_snapshot_xmin(pg_current_snapshot())").update()
-            val quiet = db.sql("SELECT quiet_at IS NOT NULL FROM hold WHERE id = ?").param(id).query(Boolean::class.java).single()
-            if (quiet) return all(payout).single { it.id == id }
+        while (db.sql("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE virtualtransaction = ANY (?) AND $ON_WALLET)")
+                .param(movers.toTypedArray()).query(Boolean::class.java).single()
+        ) {
             Thread.sleep(2)
         }
+        db.sql("UPDATE hold SET quiet_at = clock_timestamp() WHERE id = ?").param(id).update()
+        return all(payout).single { it.id == id }
     }
 }

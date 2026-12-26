@@ -40,7 +40,7 @@ class Payouts(
             VALUES (?, ?, ?, ?, ?, ?) RETURNING id
             """
         ).params(title, plan.people, plan.total, plan.each, perSecond, by).query(Long::class.java).single()
-        db.sql("INSERT INTO hold (payout, reason, placed_by, ticket, quiet_at) VALUES (?, '시작 전', ?, '0', clock_timestamp())")
+        db.sql("INSERT INTO hold (payout, reason, placed_by, quiet_at) VALUES (?, '시작 전', ?, clock_timestamp())")
             .params(id, by).update()
         id
     }
@@ -192,7 +192,7 @@ class Payouts(
         lock(payout)
         if (anyGiven(payout)) return@execute emptyList()
         val wallets = ledger.lockUnsettled(payout, Unsettled.SHORT, SAMPLE)
-        // '시작 전'은 늘 걸려 있다. 사람이 따로 멈췄으면 열 명에게도 주지 않는다.
+        // 아직 아무도 받지 않았으니 '시작 전'은 걸려 있다. 하나가 더 있으면 사람이 따로 멈춘 것이라, 열 명에게도 주지 않는다.
         if (holds.active(payout).size > 1) throw Rejected(Reason.ON_HOLD, "지급이 멈춰 있습니다")
         settler.settle(wallets)
     }
@@ -206,7 +206,9 @@ class Payouts(
     private fun releaseLocked(payout: Long, seen: Set<Long>, by: String) {
         db.sql("UPDATE hold SET released_by = ?, released_at = clock_timestamp() WHERE payout = ? AND id = ANY (?) AND released_at IS NULL")
             .params(by, payout, seen.toLongArray()).update()
-        if (holds.active(payout).isEmpty() && !anyGiven(payout)) {
+        // 지급이 달고 태어난 '시작 전'은 처음 열 명에게 준 다음에만 풀 수 있다. 그 전에 다른 멈춤이 또 걸려 있어도 그렇다. 그래서 아무도 받지
+        // 않은 지급에는 늘 이것이 걸려 있고, sample은 멈춤이 하나뿐인지만 보면 된다.
+        if (holds.all(payout).first().releasedAt != null && !anyGiven(payout)) {
             throw Rejected(Reason.BAD_REQUEST, "처음 열 명에게 먼저 주고 확인한 다음에 풀 수 있습니다")
         }
     }

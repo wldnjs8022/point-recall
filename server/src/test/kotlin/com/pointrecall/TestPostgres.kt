@@ -21,17 +21,27 @@ class TestPostgres(vararg settings: String) {
         Flyway.configure().dataSource(url("migrated"), server.username, server.password).load().migrate()
     }
 
-    /** 실제 서버처럼 연결 풀을 쓴다. 제한 시간은 걸지 않는다. */
-    fun fresh(name: String, connections: Int = 20): HikariDataSource {
-        synchronized(this) { admin.sql("CREATE DATABASE $name TEMPLATE migrated").update() }
+    /**
+     * 실제 서버처럼 연결 풀을 쓴다.
+     *
+     * @param template 이 데이터베이스를 그대로 베낀다. 아무도 붙어 있지 않아야 한다
+     * @param options 연결마다 줄 설정. 서버의 제한 시간(application.yml)을 걸 때 쓴다
+     */
+    fun fresh(name: String, connections: Int = 20, template: String = "migrated", options: String? = null): HikariDataSource {
+        synchronized(this) { admin.sql("CREATE DATABASE $name TEMPLATE $template").update() }
         return HikariDataSource(HikariConfig().also {
             it.jdbcUrl = url(name)
             it.username = server.username
             it.password = server.password
             it.maximumPoolSize = connections
+            options?.let { value -> it.addDataSourceProperty("options", value) }
             // 연결은 쓸 때만 연다. 테스트마다 풀이 있어서 모두 미리 열어 두면 서버의 연결이 모자란다.
             it.minimumIdle = 0
         })
+    }
+
+    fun drop(name: String) {
+        admin.sql("DROP DATABASE $name WITH (FORCE)").update()
     }
 
     private fun url(database: String) = server.jdbcUrl.replaceFirst(Regex("/[^/?]+(\\?.*)?$"), "/$database")

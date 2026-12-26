@@ -7,9 +7,9 @@ import org.springframework.stereotype.Component
 /**
  * 돈을 움직이는 SQL은 모두 여기에 있다. 트랜잭션 안에서만 부른다.
  *
- * 차례가 중요하다. 지갑을 잠그면서 트랜잭션의 번호를 받고, **그다음 문장**에서 멈춤을 본다. 그래야 멈춤을 보지 못한 트랜잭션이 모두
- * 멈춤보다 앞 번호를 갖고, Holds가 그 번호들이 끝나기를 기다렸다가 "멈췄다"고 답할 수 있다. 두 문장을 하나로 합치거나 격리 수준을
- * READ COMMITTED보다 높이면 오류 없이 돈이 샌다. 까닭은 docs/design.md의 5번에 있다.
+ * 차례가 중요하다. 지갑을 잠근 **다음 문장**에서 멈춤을 본다. 멈추는 쪽(Holds)은 거꾸로 멈춤을 커밋한 다음에 지갑을 잠근 트랜잭션을 찾아
+ * 끝나기를 기다린다. 멈춤을 먼저 보거나, 지갑이 아닌 것을 잠그거나, 격리 수준을 READ COMMITTED보다 높이면 서로를 놓쳐서 오류 없이 돈이 샌다.
+ * 까닭은 docs/design.md의 5번에 있다.
  */
 @Component
 class Ledger(private val db: JdbcClient) {
@@ -33,7 +33,7 @@ class Ledger(private val db: JdbcClient) {
 
     /** 지갑이 없으면 null이다. */
     fun lock(wallet: Long): LockedWallet? =
-        db.sql("SELECT id, pg_current_xact_id() FROM wallet WHERE id = ? FOR NO KEY UPDATE")
+        db.sql("SELECT id FROM wallet WHERE id = ? FOR NO KEY UPDATE")
             .param(wallet).query { row, _ -> LockedWallet(row.getLong("id")) }.optional().orElse(null)
 
     /** 지금 쓸 수 있는 봉투. 이벤트 봉투가 먼저, 제 돈은 마지막이다. 멈춘 지급의 봉투는 없다. */
@@ -54,14 +54,17 @@ class Ledger(private val db: JdbcClient) {
     /**
      * [payout]에서 맞지 않는 봉투를 [size]개까지 찾아 지갑을 잠근다. 남이 쓰고 있는 지갑은 건너뛴다. 아무도 기다리지 않으므로 교착이
      * 생기지 않고, 굳어 버린 결제 하나가 나머지를 세우지도 않는다.
+     *
+     * 지갑은 LATERAL로 하나씩 찾는다. 그냥 JOIN하면 PostgreSQL이 지갑 표를 첫 줄부터 훑어 내려가는 계획(merge join)을 골라서, 앞사람부터 맞춰 갈수록
+     * 느려진다.
      */
     fun lockUnsettled(payout: Long, what: Unsettled, size: Int): LockedWallets =
         db.sql(
             """
-            SELECT w.id, pg_current_xact_id() FROM envelope e JOIN wallet w ON w.id = e.wallet
+            SELECT w.id FROM envelope e
+            CROSS JOIN LATERAL (SELECT id FROM wallet WHERE id = e.wallet FOR NO KEY UPDATE SKIP LOCKED) w
             WHERE e.payout = ? AND (${what.condition})
             ORDER BY e.wallet LIMIT ?
-            FOR NO KEY UPDATE OF w SKIP LOCKED
             """
         ).params(payout, size).query { row, _ -> row.getLong("id") }.list()
             .let { LockedWallets(payout, it.toLongArray()) }

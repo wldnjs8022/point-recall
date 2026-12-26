@@ -3,15 +3,16 @@ package com.pointrecall.order
 import com.pointrecall.Bank
 import com.pointrecall.TestPostgres
 import com.pointrecall.web.Rejected
-import java.util.concurrent.BlockingQueue
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
-import kotlin.concurrent.thread
 import kotlin.random.Random
 
 /** 일을 겹쳐 돌리고 틀린 순서를 모은다. */
-class Overlap private constructor(private val server: TestPostgres) {
+object Overlap {
+
+    /** autovacuum은 끈다. 아무 때나 끼어들면 가 본 순서를 똑같이 다시 갈 수 없다. */
+    private val server by lazy { TestPostgres("autovacuum=off") }
+    private val names = AtomicInteger()
 
     /**
      * @property waited 남의 잠금을 기다린 일이 있던 순서의 수
@@ -22,16 +23,18 @@ class Overlap private constructor(private val server: TestPostgres) {
 
     /**
      * @param rewrite 일이 보내는 SQL을 바꾼다. 일부러 틀리게 해 볼 때 쓴다
+     * @param quiet 앞의 SQL에 붙여 한 걸음으로 치는 SQL
      * @param bank 일이 쓸 코드를 연결 위에 세운다
      */
     fun every(
         setting: Setting,
         works: List<Work>,
         rewrite: (String) -> String = { it },
+        quiet: (String) -> Boolean = ::quiet,
         bank: (DataSource) -> Bank = ::Bank,
     ): Result = inFreshDatabase(connections = works.size + 2) { clean ->
         val scenes = Scenes(clean, setting)
-        EveryOrder(clean.dataSource, ::quiet, { ASKING in it }).run { n ->
+        EveryOrder(clean.dataSource, quiet, { ASKING in it }).run { n ->
             val scene = scenes[n]
             works.mapIndexed { i, work -> { stepped -> work.run(bank(SteppedDataSource(stepped, rewrite = rewrite)), scene, "$n-$i") } }
         }
@@ -49,6 +52,9 @@ class Overlap private constructor(private val server: TestPostgres) {
 
     private fun inFreshDatabase(connections: Int, run: (Bank) -> List<EveryOrder.Order>): Result =
         server.fresh("overlap_${names.incrementAndGet()}", connections).use { database ->
+            // 연결을 미리 다 열어 둔다. 여럿이 한꺼번에 처음 달라고 하면 HikariCP가 하나를 덜 열 때가 있는데, 여기서는 받은 쪽이 못 받은 쪽을
+            // 기다리느라 돌려주지 않는다.
+            List(connections) { database.connection }.forEach { it.close() }
             val bank = Bank(database)
             val orders = run(bank)
             Result(orders.size, orders.count { it.waited }, orders.count { order -> order.ends.any { it is Rejected } }, check(bank, orders))
@@ -74,42 +80,18 @@ class Overlap private constructor(private val server: TestPostgres) {
         }
     }
 
-    companion object {
-        private val names = AtomicInteger()
+    /** 멈추기 전에 시작한 일이 끝났는지 되풀이해 묻는 SQL(Holds) */
+    private const val ASKING = "virtualtransaction = ANY"
 
-        /**
-         * 서버를 따로 띄운다. `pg_snapshot_xmin`은 데이터베이스를 가리지 않고 서버 전체에서 도는 트랜잭션을 보므로, 다른 테스트와 함께 쓰면
-         * "멈췄다"는 답이 그만큼 늦어져 답 직후에 새는 돈을 놓칠 수 있다. autovacuum도 같은 까닭으로 끈다. 아무 때나 끼어들어 답을 늦추므로, 가 본
-         * 순서를 똑같이 다시 갈 수 없게 된다.
-         */
-        private val servers: BlockingQueue<TestPostgres> by lazy {
-            LinkedBlockingQueue<TestPostgres>().also { queue -> repeat(SERVERS) { thread { queue.put(TestPostgres("autovacuum=off")) } } }
-        }
-        private const val SERVERS = 8
+    /**
+     * 앞의 SQL에 붙여 한 걸음으로 치는 SQL. 어디에 끼어들어도 결과가 같은 것만 골랐다. 제 번호나 새 봉투처럼 커밋하기 전에는 남이 모르는 줄에
+     * 쓰는 것, 지갑이나 지급 줄을 잠근 뒤라 그사이 바뀔 수 없는 것을 읽는 것, 통계만 새로 내는 것이다.
+     */
+    private val QUIET = listOf(
+        "FROM request WHERE", "INSERT INTO request", "FROM transfer WHERE request", "INSERT INTO envelope (wallet, due)",
+        "SELECT EXISTS (SELECT 1 FROM wallet", "SELECT * FROM payout", "SELECT * FROM roster WHERE", "UPDATE roster SET",
+        "AS most", ") found ORDER BY", "SELECT coalesce(sum(remaining), 0)", "FROM hold WHERE id", "SET LOCAL", "ANALYZE",
+    )
 
-        /** 서버 하나를 혼자 쓴다. */
-        fun <T> on(work: (Overlap) -> T): T {
-            val server = servers.take()
-            try {
-                return work(Overlap(server))
-            } finally {
-                servers.put(server)
-            }
-        }
-
-        /** "멈췄다"고 답해도 되는지 되풀이해 묻는 SQL(Holds.confirm) */
-        private const val ASKING = "UPDATE hold SET quiet_at"
-
-        /**
-         * 앞의 SQL에 붙여 한 걸음으로 치는 SQL. 어디에 끼어들어도 결과가 같은 것만 골랐다. 제 번호나 새 봉투처럼 커밋하기 전에는 남이 모르는 줄에
-         * 쓰는 것, 지갑이나 지급 줄을 잠근 뒤라 그사이 바뀔 수 없는 것을 읽는 것, 통계만 새로 내는 것이다.
-         */
-        private val QUIET = listOf(
-            "FROM request WHERE", "INSERT INTO request", "FROM transfer WHERE request", "INSERT INTO envelope (wallet, due)",
-            "SELECT EXISTS (SELECT 1 FROM wallet", "SELECT * FROM payout", "SELECT * FROM roster WHERE", "UPDATE roster SET",
-            "AS most", ") found ORDER BY", "SELECT coalesce(sum(remaining), 0)", "FROM hold WHERE id", "SET LOCAL", "ANALYZE",
-        )
-
-        fun quiet(sql: String) = QUIET.any { it in sql }
-    }
+    fun quiet(sql: String) = QUIET.any { it in sql }
 }

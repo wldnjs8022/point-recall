@@ -15,6 +15,8 @@ class Scene(val n: Int, val me: Long, val friend: Long, val late: Long, val payo
 
 /** 어떤 상태에서 어떤 일들이 겹칠 수 있나. */
 enum class Setting(val title: String, val prepare: Stage.() -> Unit, val works: List<Work>) {
+    NOT_STARTED("시작 전", { notStarted() },
+        listOf(Work.SAMPLE, Work.PAY, Work.HOLD, Work.RELEASE, Work.CORRECT, Work.HOLD_AND_APPLY)),
     FLOWING("주는 중", { flowing() },
         listOf(Work.PAY, Work.PAY_AGAIN, Work.SEND, Work.RECEIVE, Work.CANCEL, Work.GIVE, Work.HOLD, Work.CORRECT, Work.HOLD_AND_APPLY)),
     TAKING_BACK("되찾는 중", { takingBack() },
@@ -33,6 +35,7 @@ enum class Work(val title: String, val run: Bank.(Scene, tag: String) -> Unit) {
     RECEIVE("송금 받기", { scene, tag -> wallets.send("받기-$tag", scene.friend, scene.me, 6_000) }),
     CANCEL("취소", { scene, tag -> wallets.cancel("취소-$tag", "산 것-${scene.n}") }),
     REPAY("갚기", { scene, tag -> wallets.repay("갚기-$tag", scene.me, scene.payout, 2_000) }),
+    SAMPLE("처음 열 명에게 주기", { scene, _ -> payouts.sample(scene.payout) }),
     GIVE("주기", { scene, _ -> settler.step(scene.payout, Unsettled.SHORT) }),
     TAKE("되찾기", { scene, _ -> settler.step(scene.payout, Unsettled.OVER) }),
     HOLD("멈춤", { scene, _ -> holds.place(scene.payout, UNSEEN, "담당") }),
@@ -59,16 +62,22 @@ class Stage(private val bank: Bank) {
     var next = 0
         private set
 
-    /** 셋은 제 돈이 10,000원씩 있다. 셋에게 10,000원씩 주는 중이고, 나는 받은 돈에서 3,000원을 썼다. */
-    fun flowing() {
+    /** 셋은 제 돈이 10,000원씩 있다. 저마다 10,000원씩 받을 지급이 승인됐지만 아직 아무도 받지 않았다. */
+    fun notStarted() {
         bank.wallets.create(listOf(ME, FRIEND, LATE), 10_000)
         payout = bank.applied(ME to 10_000, FRIEND to 10_000, LATE to 10_000)
+        hold = bank.holds.active(payout).single().id
+        next = upload(mine = 1_000)
+    }
+
+    /** 셋에게 10,000원씩 주는 중이고, 나는 받은 돈에서 3,000원을 썼다. 늦은 사람은 아직 6,000원을 못 받았다. */
+    fun flowing() {
+        notStarted()
         bank.payouts.correct(payout, LATE, 4_000, "잘못 봤다", "담당")
         bank.payouts.sample(payout)
         bank.release(payout)
         bank.payouts.correct(payout, LATE, 10_000, "덜 줬다", "담당")
         bank.wallets.pay("산 것-0", ME, 3_000)
-        next = upload(mine = 1_000)
     }
 
     /** 고친 명단을 막 적용했다. 나에게서는 되찾아야 하고 늦은 사람에게는 더 줘야 한다. */

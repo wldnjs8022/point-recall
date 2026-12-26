@@ -6,6 +6,7 @@ import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.TimeUnit
 import javax.sql.DataSource
 import kotlin.concurrent.thread
+import org.springframework.jdbc.datasource.DelegatingDataSource
 
 /**
  * 일 여럿이 한 DB에 SQL을 보낼 때, SQL이 끼어드는 순서를 빠짐없이 돌린다.
@@ -58,7 +59,7 @@ class EveryOrder(
     /** 순서가 너무 많을 때 쓴다. 갈림길마다 [choose]가 고른 길로 한 번만 간다. */
     fun walk(works: List<(DataSource) -> Unit>, choose: (path: List<Int>, ready: List<Int>) -> Int): Order =
         dataSource.connection.use { watcher ->
-            val walkers = works.map { Walker(it) }
+            val walkers = works.mapIndexed(::Walker)
             val path = mutableListOf<Int>()
             val sqls = mutableListOf<String>()
             var waited = false
@@ -89,7 +90,7 @@ class EveryOrder(
         }
     }
 
-    private inner class Walker(work: (DataSource) -> Unit) {
+    private inner class Walker(n: Int, work: (DataSource) -> Unit) {
         private val go = SynchronousQueue<Unit>()
         private val news = LinkedBlockingQueue<Any>()
 
@@ -111,7 +112,7 @@ class EveryOrder(
 
         init {
             thread(isDaemon = true, name = "every-order") {
-                val stepped = SteppedDataSource(dataSource, opened = { backend = it }) { sql ->
+                val stepped = SteppedDataSource(Victim(dataSource, n), opened = { backend = it }) { sql ->
                     if (!quiet(sql)) {
                         news.put(sql)
                         go.take()
@@ -155,6 +156,16 @@ class EveryOrder(
     }
 
     private class End(val failure: Throwable?)
+
+    /**
+     * 교착이 나면 늘 번호가 앞선 일이 먼저 알아채고 끊기게 한다. PostgreSQL은 정해진 시간을 기다린 쪽을 끊는데, 그 시간이 모두 같으면 누가 끊길지가
+     * 그때그때 달라서 같은 길을 다시 갈 수 없다.
+     */
+    private class Victim(target: DataSource, private val n: Int) : DelegatingDataSource(target) {
+        override fun getConnection(): Connection = super.getConnection().also { connection ->
+            connection.createStatement().use { it.execute("SET deadlock_timeout = '${300 + 700 * n}ms'") }
+        }
+    }
 
     private companion object {
         const val LIMIT = 5_000

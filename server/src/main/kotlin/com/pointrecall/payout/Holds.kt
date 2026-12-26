@@ -29,8 +29,8 @@ data class Hold(
  * 지급을 멈춘다. 이미 나간 돈까지 한 줄로 막는다.
  *
  * 줄을 넣는 순간부터 새 결제는 그 돈을 쓰지 못한다. 하지만 그 전에 봉투를 확인한 결제는 아직 끝나지 않았을 수 있다. 그래서 줄을 커밋한
- * 다음 번호표를 받고, 그보다 작은 번호의 트랜잭션이 모두 끝난 뒤에 답한다. 돈을 움직이는 쪽은 번호부터 받고 멈춤을 보므로(Ledger),
- * 멈춤을 보지 못한 트랜잭션은 모두 이 번호보다 작다.
+ * **다음에** 지갑을 잠그고 있는 트랜잭션을 찾아, 모두 끝난 뒤에 답한다. 돈을 움직이는 쪽은 거꾸로 지갑을 잠근 **다음에** 멈춤을 본다(Ledger).
+ * 둘 다 먼저 알리고 나서 상대를 보므로, 멈춤을 보지 못한 트랜잭션은 반드시 여기서 보인다.
  */
 @Component
 class Holds(private val db: JdbcClient) {
@@ -45,24 +45,15 @@ class Holds(private val db: JdbcClient) {
         } catch (_: DataIntegrityViolationException) {
             throw Rejected(Reason.NOT_FOUND, "${payout}번 지급이 없습니다")
         }
-        takeTicket()
-        val until = System.nanoTime() + wait.toNanos()
-        while (true) {
-            confirm()
-            val hold = find(id)
-            if (hold.quietAt != null || System.nanoTime() > until) return hold
-            Thread.sleep(2)
-        }
+        if (moversEnded(wait)) confirm(listOf(id))
+        return db.sql("SELECT * FROM hold WHERE id = ?").param(id).query(::hold).single()
     }
 
     /** 확인을 마치지 못하고 죽은 서버가 남긴 멈춤을 이어서 확인한다. fixedDelay로 하면 대사와 한 스레드를 나눠 써서 대사가 길 때 함께 늦는다. */
     @Scheduled(fixedRate = 1_000)
     fun confirmLeft() {
-        val left = db.sql("SELECT EXISTS (SELECT 1 FROM hold WHERE quiet_at IS NULL)").query(Boolean::class.java).single()
-        if (left) {
-            takeTicket()
-            confirm()
-        }
+        val left = db.sql("SELECT id FROM hold WHERE quiet_at IS NULL").query { row, _ -> row.getLong("id") }.list()
+        if (left.isNotEmpty() && moversEnded(Duration.ofSeconds(1))) confirm(left)
     }
 
     fun active(payout: Long): List<Hold> =
@@ -71,22 +62,26 @@ class Holds(private val db: JdbcClient) {
     fun all(payout: Long): List<Hold> =
         db.sql("SELECT * FROM hold WHERE payout = ? ORDER BY id").param(payout).query(::hold).list()
 
-    /** 이 문장이 받는 번호가 번호표다. 멈춤이 커밋된 다음의 문장이어야 한다. */
-    private fun takeTicket() {
-        db.sql("UPDATE hold SET ticket = pg_current_xact_id() WHERE quiet_at IS NULL AND ticket IS NULL").update()
+    /**
+     * 지금 돈을 움직이고 있는 트랜잭션이 모두 끝나기를 기다린다. 그사이 새로 온 것은 멈춤을 보므로 기다리지 않는다. pg_locks는 읽을 때마다
+     * PostgreSQL의 잠금 관리자를 잠깐 붙잡으므로, 오래 걸릴수록 뜸하게 묻는다.
+     */
+    private fun moversEnded(wait: Duration): Boolean {
+        var movers = db.sql("SELECT virtualtransaction FROM pg_locks WHERE $ON_WALLET").query { row, _ -> row.getString(1) }.list()
+        val until = System.nanoTime() + wait.toNanos()
+        var pause = 2L
+        while (movers.isNotEmpty() && System.nanoTime() < until) {
+            Thread.sleep(pause)
+            pause = minOf(pause * 2, 32)
+            movers = db.sql("SELECT virtualtransaction FROM pg_locks WHERE virtualtransaction = ANY (?) AND $ON_WALLET")
+                .param(movers.toTypedArray()).query { row, _ -> row.getString(1) }.list()
+        }
+        return movers.isEmpty()
     }
 
-    /** 번호표보다 작은 번호가 모두 끝난 멈춤에 확인한 때를 적는다. */
-    private fun confirm() {
-        db.sql(
-            """
-            UPDATE hold SET quiet_at = clock_timestamp()
-            WHERE quiet_at IS NULL AND ticket <= pg_snapshot_xmin(pg_current_snapshot())
-            """
-        ).update()
+    private fun confirm(holds: List<Long>) {
+        db.sql("UPDATE hold SET quiet_at = clock_timestamp() WHERE id = ANY (?) AND quiet_at IS NULL").param(holds.toLongArray()).update()
     }
-
-    private fun find(id: Long): Hold = db.sql("SELECT * FROM hold WHERE id = ?").param(id).query(::hold).single()
 
     private fun hold(row: ResultSet, @Suppress("UNUSED_PARAMETER") index: Int) = Hold(
         id = row.getLong("id"),
@@ -98,4 +93,13 @@ class Holds(private val db: JdbcClient) {
         releasedBy = row.getString("released_by"),
         releasedAt = row.getObject("released_at", OffsetDateTime::class.java),
     )
+
+    companion object {
+        /**
+         * 지갑 줄을 잠그면(SELECT … FOR NO KEY UPDATE) PostgreSQL이 wallet 테이블에 ROW SHARE 잠금을 함께 걸고 트랜잭션이 끝날 때까지 쥔다.
+         * 줄 잠금은 pg_locks에 나오지 않지만 이것은 나온다.
+         */
+        internal const val ON_WALLET = "relation = 'wallet'::regclass AND mode = 'RowShareLock' " +
+            "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+    }
 }

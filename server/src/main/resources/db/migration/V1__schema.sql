@@ -57,16 +57,14 @@ CREATE TABLE correction (
 );
 CREATE INDEX correction_of ON correction (payout, no, wallet, id);
 
--- 멈춤. 풀리지 않은 줄이 하나라도 있으면 그 지급은 멈춰 있다.
+-- 멈춤. 풀리지 않은 줄이 하나라도 있으면 그 지급은 멈춰 있다. 지급은 '시작 전'이라는 멈춤을 달고 태어난다.
 CREATE TABLE hold (
     id          bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     payout      bigint      NOT NULL REFERENCES payout,
     reason      text        NOT NULL,
     placed_by   text        NOT NULL,
     placed_at   timestamptz NOT NULL DEFAULT clock_timestamp(),
-    -- 멈춤을 커밋한 다음에 받은 번호표. 이보다 작은 번호가 모두 끝나면 멈춘 돈을 움직일 트랜잭션이 없다.
-    ticket      xid8,
-    -- 그것을 확인한 때. 이때부터 '멈췄다'고 답한다.
+    -- 멈추기 전에 시작한 일이 모두 끝난 것을 확인한 때. 이때부터 '멈췄다'고 답한다.
     quiet_at    timestamptz,
     released_by text,
     released_at timestamptz,

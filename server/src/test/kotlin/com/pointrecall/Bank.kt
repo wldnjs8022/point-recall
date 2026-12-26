@@ -17,20 +17,20 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.transaction.support.TransactionTemplate
 
-/**
- * 서버를 띄우지 않고 돈을 다루는 코드만 [dataSource] 위에 세운다. 실제 서버와 같은 클래스를 쓴다.
- *
- * @param holds 멈추는 코드를 일부러 틀린 것으로 바꿔 볼 때 쓴다
- */
-class Bank(val dataSource: DataSource, holds: (JdbcClient, TransactionTemplate) -> Holds = { db, _ -> Holds(db) }) {
+/** 서버를 띄우지 않고 돈을 다루는 코드만 [dataSource] 위에 세운다. 실제 서버와 같은 클래스를 쓴다. 일부러 틀린 코드를 넣어 볼 때만 바꿔 끼운다. */
+class Bank(
+    val dataSource: DataSource,
+    ledger: (JdbcClient) -> Ledger = ::Ledger,
+    holds: (JdbcClient, TransactionTemplate) -> Holds = { db, _ -> Holds(db) },
+) {
     val db = JdbcClient.create(dataSource)
     private val tx = TransactionTemplate(DataSourceTransactionManager(dataSource))
-    val ledger = Ledger(db)
+    val ledger = ledger(db)
     val requests = Requests(db)
-    val wallets = Wallets(db, tx, ledger, requests)
-    val settler = Settler(db, tx, ledger)
+    val wallets = Wallets(db, tx, this.ledger, requests)
+    val settler = Settler(db, tx, this.ledger)
     val holds = holds(db, tx)
-    val payouts = Payouts(db, tx, LongTransaction(db, tx), ledger, settler, this.holds)
+    val payouts = Payouts(db, tx, LongTransaction(db, tx), this.ledger, settler, this.holds)
     val auditor = Auditor(db, LongTransaction(db, tx), this.holds)
 
     /** [lines]대로 주는 지급을 만들고, 처음 열 명을 거쳐 풀고, 끝까지 준다. */

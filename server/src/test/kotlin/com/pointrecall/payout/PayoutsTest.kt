@@ -43,7 +43,10 @@ class PayoutsTest {
     @Test
     fun `열 명에게 주기 전에 누가 멈추면 열 명에게도 주지 않는다`() {
         val payout = bank.applied(*people(12).map { it to 1_000L }.toTypedArray())
+        val start = bank.holds.active(payout).single()
         val stop = bank.holds.place(payout, "잠깐", "담당")
+        // '시작 전'만 풀어서 멈춤이 하나인 것처럼 보이게 하지도 못한다.
+        assertThat(assertThrows<Rejected> { payouts.release(payout, setOf(start.id), "승인") }.message).contains("열 명에게 먼저")
         assertThat(assertThrows<Rejected> { payouts.sample(payout) }.reason).isEqualTo(Reason.ON_HOLD)
 
         payouts.release(payout, setOf(stop.id), "승인")

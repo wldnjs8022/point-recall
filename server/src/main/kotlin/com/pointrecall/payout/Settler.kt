@@ -17,17 +17,28 @@ import org.springframework.transaction.support.TransactionTemplate
 @Component
 class Settler(private val db: JdbcClient, private val tx: TransactionTemplate, private val ledger: Ledger) {
 
-    /** 할 일이 남았고 멈추지 않은 지급. */
+    /**
+     * 할 일이 남았고 멈추지 않은 지급. 맞지 않는 봉투의 색인 두 개를 지급 번호로 건너뛰며 찾는다. 쉴 때도 1초에 몇 번씩 묻기 때문에, 이미 맞춘
+     * 봉투가 아무리 많아도 읽지 않아야 한다. EXISTS로 물으면 PostgreSQL은 그런 봉투가 흔하다고 어림하고 표를 처음부터 다 읽는다.
+     */
     fun waiting(): List<Long> =
         db.sql(
             """
-            SELECT p.id FROM payout p
-            WHERE NOT EXISTS (SELECT 1 FROM hold h WHERE h.payout = p.id AND h.released_at IS NULL)
-              AND (EXISTS (SELECT 1 FROM envelope e WHERE e.payout = p.id AND e.remaining < e.keep)
-                OR EXISTS (SELECT 1 FROM envelope e WHERE e.payout = p.id AND (e.remaining > e.keep OR e.repaid > e.debt)))
-            ORDER BY p.id
+            WITH RECURSIVE found (payout) AS (
+                SELECT 0::bigint
+                UNION ALL
+                SELECT least(
+                    (SELECT e.payout FROM envelope e WHERE e.payout > found.payout AND e.remaining < e.keep
+                     ORDER BY e.payout, e.wallet LIMIT 1),
+                    (SELECT e.payout FROM envelope e WHERE e.payout > found.payout AND (e.remaining > e.keep OR e.repaid > e.debt)
+                     ORDER BY e.payout, e.wallet LIMIT 1)
+                ) FROM found WHERE found.payout IS NOT NULL
+            )
+            SELECT payout FROM found
+            WHERE payout > 0 AND NOT EXISTS (SELECT 1 FROM hold h WHERE h.payout = found.payout AND h.released_at IS NULL)
+            ORDER BY payout
             """
-        ).query { row, _ -> row.getLong("id") }.list()
+        ).query { row, _ -> row.getLong("payout") }.list()
 
     /** 봉투를 [size]개까지 맞추고 몇 개를 맞췄는지 돌려준다. 멈췄으면 0이다. */
     fun step(payout: Long, what: Unsettled, size: Int = BATCH): Int = tx.execute {

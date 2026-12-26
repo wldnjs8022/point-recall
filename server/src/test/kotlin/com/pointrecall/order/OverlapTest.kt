@@ -25,7 +25,7 @@ class OverlapTest {
     @ParameterizedTest(name = "{0}: {1} ‖ {2}")
     @MethodSource("pairs")
     fun `두 일이 어떤 순서로 겹쳐도 맞는다`(setting: Setting, first: Work, second: Work) {
-        val overlap = Overlap.on { overlap -> overlap.every(setting, listOf(first, second)) }
+        val overlap = Overlap.every(setting, listOf(first, second))
 
         assertThat(overlap.wrong).describedAs("${setting.title}: ${first.title}, ${second.title}").isEmpty()
         counted += "${setting.title},${first.title},${second.title},${overlap.orders},${overlap.waited},${overlap.refused}"
@@ -36,7 +36,7 @@ class OverlapTest {
     @EnumSource
     fun `넷이 겹쳐도 맞는다`(setting: Setting) {
         val random = Random(setting.ordinal)
-        val overlap = Overlap.on { overlap -> overlap.some(setting, times = 200, random) { List(4) { setting.works.random(random) } } }
+        val overlap = Overlap.some(setting, times = 200, random) { List(4) { setting.works.random(random) } }
 
         assertThat(overlap.wrong).describedAs(setting.title).isEmpty()
     }

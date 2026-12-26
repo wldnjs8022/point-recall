@@ -2,6 +2,7 @@ package com.pointrecall.payout
 
 import com.pointrecall.Bank
 import com.pointrecall.TestPostgres
+import com.pointrecall.ledger.Ledger.Unsettled
 import java.sql.Connection
 import java.sql.SQLTransientConnectionException
 import java.time.Duration
@@ -9,7 +10,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
+import org.springframework.jdbc.datasource.DataSourceTransactionManager
 import org.springframework.jdbc.datasource.DelegatingDataSource
+import org.springframework.transaction.support.TransactionTemplate
 
 class WorkerTest {
 
@@ -61,6 +64,32 @@ class WorkerTest {
             other.commit()
         }
         assertThat(worker.turn(payout)).isTrue()
+    }
+
+    /** 할 일이 없을 때도 일꾼마다 1초에 다섯 번씩 찾아본다. 이미 맞춘 봉투까지 읽으면 지난 지급이 쌓일수록 느려진다. */
+    @Test
+    fun `할 일을 찾을 때 이미 맞춘 봉투는 읽지 않는다`(): Unit = TestPostgres.fresh("worker_idle").use { idle ->
+        val bank = Bank(idle)
+        val people = (1L..20_000).toList()
+        bank.wallets.create(people, 0)
+        val payout = bank.paid(*people.map { it to 1_000L }.toTypedArray())
+        bank.db.sql("VACUUM ANALYZE").update()
+
+        fun rows() = bank.db.sql("SELECT sum(seq_tup_read + idx_tup_fetch) FROM pg_stat_xact_user_tables WHERE relname IN ('envelope', 'wallet')")
+            .query(Long::class.java).single()
+        fun read(work: () -> Unit): Long = TransactionTemplate(DataSourceTransactionManager(idle)).execute {
+            val before = rows()
+            work()
+            rows() - before
+        }
+        assertThat(read { assertThat(bank.settler.waiting()).isEmpty() }).isLessThan(100)
+        assertThat(read { Unsettled.entries.forEach { assertThat(bank.settler.step(payout, it)).isZero() } }).isLessThan(100)
+
+        // 마지막 한 사람만 맞지 않아도 그 사람만 읽는다.
+        bank.payouts.correct(payout, people.last(), 0, "문의", "상담")
+        assertThat(read { assertThat(bank.settler.waiting()).containsExactly(payout) }).isLessThan(100)
+        assertThat(read { assertThat(bank.settler.step(payout, Unsettled.OVER)).isEqualTo(1) }).isLessThan(100)
+        Unit
     }
 
     @Test

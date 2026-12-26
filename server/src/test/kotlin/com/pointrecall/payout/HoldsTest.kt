@@ -5,6 +5,8 @@ import com.pointrecall.TestPostgres
 import com.pointrecall.web.Rejected
 import com.pointrecall.web.Rejected.Reason
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -19,7 +21,7 @@ class HoldsTest {
         database.connection.use { paying ->
             // 지갑을 잠그고 봉투를 확인한 다음 굳어 버린 결제
             paying.autoCommit = false
-            paying.createStatement().use { it.execute("SELECT id, pg_current_xact_id() FROM wallet WHERE id = 1 FOR NO KEY UPDATE") }
+            paying.createStatement().use { it.execute("SELECT id FROM wallet WHERE id = 1 FOR NO KEY UPDATE") }
 
             val hold = bank.holds.place(payout, "틀렸다", "담당", wait = Duration.ofMillis(200))
             assertThat(hold.quietAt).isNull()
@@ -38,42 +40,55 @@ class HoldsTest {
         }
 
         // 기다리던 서버가 죽었어도 다른 서버가 이어서 확인한다.
-        assertConfirmedLater(payout)
+        bank.holds.confirmLeft()
+        assertThat(bank.holds.active(payout).single().quietAt).isNotNull()
     }
 
     @Test
-    fun `번호표를 받기 전에 서버가 죽었어도 이어서 확인한다`() {
+    fun `멈춤만 넣고 서버가 죽었어도 이어서 확인한다`() {
         bank.wallets.create(listOf(3), 0)
         val payout = bank.paid(3L to 1_000)
         bank.db.sql("INSERT INTO hold (payout, reason, placed_by) VALUES (?, '넣고 죽었다', '담당')").param(payout).update()
-        assertConfirmedLater(payout)
+
+        bank.holds.confirmLeft()
+        assertThat(bank.holds.active(payout).single().quietAt).isNotNull()
+    }
+
+    /** 명단 10만 줄을 올리거나 통계를 내는 일은 몇 초씩 걸린다. 같은 PostgreSQL을 쓰는 다른 프로그램의 일도 그렇다. */
+    @Test
+    fun `지갑을 잠그지 않은 긴 일은 기다리지 않는다`() {
+        bank.wallets.create(listOf(4), 0)
+        val payout = bank.paid(4L to 1_000)
+        val no = bank.payouts.upload(payout, listOf(Line(4, 0)), "담당")
+
+        database.connection.use { uploading ->
+            uploading.autoCommit = false
+            uploading.createStatement().use { it.execute("INSERT INTO roster_line SELECT $payout, $no, 5, 0 FROM wallet WHERE id = 4") }
+            assertThat(bank.holds.place(payout, "틀렸다", "담당", wait = Duration.ZERO).quietAt).isNotNull()
+            uploading.rollback()
+        }
     }
 
     @Test
-    fun `멈춘 동안 시작한 다른 일은 기다리지 않는다`() {
-        bank.wallets.create(listOf(4, 5), 1_000)
-        val payout = bank.paid(4L to 1_000)
-        bank.holds.place(payout, "첫 번째", "담당")
-
-        database.connection.use { later ->
-            later.autoCommit = false
-            later.createStatement().use { it.execute("SELECT id, pg_current_xact_id() FROM wallet WHERE id = 5 FOR NO KEY UPDATE") }
-            // 앞서 멈춘 것은 뒤에 시작한 일과 상관없이 이미 확인됐다.
-            assertThat(bank.holds.active(payout).single().quietAt).isNotNull()
-            later.rollback()
+    fun `멈춘 다음에 온 결제가 끊이지 않아도 답한다`() {
+        val people = 10L..19L
+        bank.wallets.create(people.toList(), 1_000_000)
+        val payout = bank.paid(*people.map { it to 1_000L }.toTypedArray())
+        val over = AtomicBoolean()
+        val customers = people.map { wallet ->
+            thread { generateSequence(0) { it + 1 }.takeWhile { !over.get() }.forEach { bank.wallets.pay("쉬지 않고-$wallet-$it", wallet, 1) } }
         }
+        val holds = List(20) { bank.holds.place(payout, "쉬지 않고 $it", "담당", wait = Duration.ofSeconds(1)) }
+        over.set(true)
+        customers.forEach { it.join() }
+
+        assertThat(holds).allMatch { it.quietAt != null }
+        assertThat(bank.leaks()).isEmpty()
     }
 
     @Test
     fun `없는 지급은 멈출 수 없다`() {
         assertThat(assertThrows<Rejected> { bank.holds.place(999_999, "없다", "담당") }.reason).isEqualTo(Reason.NOT_FOUND)
-    }
-
-    /** 서버가 1초마다 하는 일을 대신 되풀이한다. 번호표는 같은 PostgreSQL에서 도는 모든 트랜잭션을 기다리므로, 함께 도는 다른 테스트가 있으면 한 번에 안 될 수 있다. */
-    private fun assertConfirmedLater(payout: Long) {
-        val confirmed = generateSequence { bank.holds.confirmLeft().also { Thread.sleep(20) } }.take(500)
-            .any { bank.holds.active(payout).single().quietAt != null }
-        assertThat(confirmed).isTrue()
     }
 
     private companion object {

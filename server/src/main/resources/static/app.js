@@ -34,11 +34,12 @@ function write(id, html) {
   $(id).innerHTML = html;
 }
 
-/** 큰 금액은 만 원까지만 읽는다. 6억 9,543만 원 */
+/** 큰 금액도 끝자리까지 읽는다. 2억 6,508만 5,000원. 만 원 아래를 버리면 되찾을 돈과 이미 쓴 돈을 더해도 잘못 나간 돈이 되지 않는다. */
 function man(n) {
-  if (n < 10_000) return won(n);
-  const [eok, rest] = [Math.floor(n / 1e8), Math.floor((n % 1e8) / 1e4)];
-  return [eok && `${number(eok)}억`, rest && `${number(rest)}만`].filter(Boolean).join(' ') + ' 원';
+  const [eok, rest, last] = [Math.floor(n / 1e8), Math.floor((n % 1e8) / 1e4), n % 1e4];
+  const big = [eok && `${number(eok)}억`, rest && `${number(rest)}만`].filter(Boolean).join(' ');
+  if (!big) return won(last);
+  return last ? `${big} ${won(last)}` : `${big} 원`;
 }
 
 const state = {
@@ -156,7 +157,7 @@ const stages = {
   },
   stopped: {
     say: () => (stoppedIn() === null
-      ? ['더 나가지 않게 막았습니다', '누르기 전에 시작한 결제가 끝나기를 기다립니다.' + othersHolds()]
+      ? ['새로 나가지 않게 막았습니다', '누르기 전에 시작한 지급과 결제가 끝나기를 기다립니다.' + othersHolds()]
       : [`${stoppedIn()}초 만에 멈췄습니다`, '나간 1만 원은 묶여서 못 씁니다. 원래 있던 돈은 계속 씁니다. 누가 잘못 받았는지는 이제부터 가립니다.' + othersHolds()]),
     go: ['고친 명단 올리기', 'fix', PLAN.by], other: ['되찾지 않고 풀기', 'release'],
   },
@@ -185,7 +186,7 @@ const stages = {
     say: view => {
       const { people: all, different, leaked, mismatched } = state.proof;
       return [different ? `${people(different)}이 처음부터 제대로 준 것과 다릅니다` : `${people(all)} 모두 처음부터 제대로 준 것과 같습니다`,
-        (view.owing ? `이미 쓴 ${people(view.owing)}은 가진 돈에서 갚을 돈을 빼고 견줬습니다. ` : '')
+        (view.owing ? '이미 쓴 사람은 가진 돈에서 갚을 돈을 빼고 견줬습니다. ' : '')
           + `멈춘 뒤에 샌 돈 ${won(leaked)}, 원장과 어긋난 기록 ${number(mismatched)}개.`];
     },
     go: ['처음부터 다시', 'again'],
@@ -199,11 +200,14 @@ const wronged = () => wrong.filter(person => state.people[person] !== '0').lengt
 const whoGot = ten => Object.entries(Object.groupBy(ten, ({ amount }) => amount))
   .map(([amount, who]) => `${who.map(({ wallet }) => wallet).join(', ')}번 ${won(Number(amount))}`).join(', ');
 
-/** 멈춤을 걸고 나서 "멈췄다"고 답하기까지 걸린 초. 하던 일이 아직 끝나지 않았으면 null이다. 1밀리초가 안 되면 1밀리초로 적는다. */
+/** 멈춤을 걸고 나서, 누르기 전에 시작한 일이 모두 끝난 것을 확인하기까지 걸린 초. 아직이면 null이다. 실제보다 빠르게 적지 않도록 1밀리초 아래는 올린다. */
 function stoppedIn() {
   const { placedAt, quietAt } = stops()[0];
-  return quietAt ? (Math.max(1, new Date(quietAt) - new Date(placedAt)) / 1000).toFixed(3) : null;
+  return quietAt ? (Math.max(1, Math.ceil((micros(quietAt) - micros(placedAt)) / 1_000)) / 1_000).toFixed(3) : null;
 }
+
+/** 서버는 마이크로초까지 적되 끝자리 0은 떼고 보낸다. Date는 밀리초 아래를 버려서 따로 읽는다. */
+const micros = at => Date.parse(at) * 1_000 + Number((at.match(/\.\d{3}(\d{1,3})/)?.[1] ?? '').padEnd(3, '0'));
 
 /** '적용하기'와 '되찾지 않고 풀기'는 다른 사람이 건 멈춤까지 함께 푼다. 그런 것이 있으면 누가 왜 걸었는지 모두 보여 준다. */
 const othersHolds = () => stops().filter(hold => hold.placedBy !== STOPPER)
@@ -301,8 +305,8 @@ function drawCrowd() {
   const fixed = !!view && applied() > 1;
   write('right', got(right));
   write('wrong', fixed
-    ? line('되찾음', count(wrong, '4'), 'taken') + line('갚을 돈 남음', count(wrong, '5'), 'spent')
-    : got(wrong) + line('이미 씀', count(wrong, '25'), 'spent'));
+    ? line('다 되찾음', count(wrong, '4'), 'taken') + line('갚을 돈 남음', count(wrong, '5'), 'spent')
+    : got(wrong) + line('그중 이미 씀', count(wrong, '25'), 'spent'));
   layout();
 }
 
@@ -323,7 +327,7 @@ new ResizeObserver(layout).observe($('field'));
 function drawWallet(wallet) {
   write('usable', won(wallet.usable));
   // 예전 지급은 돈이나 갚을 돈이 남은 것만 보여 준다.
-  const shown = wallet.envelopes.filter((envelope, i) => i === 0 || envelope.usable || envelope.frozen || envelope.owed);
+  const shown = wallet.envelopes.filter(envelope => envelope.payout === state.id || envelope.usable || envelope.frozen || envelope.owed);
   write('envelopes', shown.map(({ title, usable, frozen, owed, taken }) => {
     const left = usable + frozen;
     const [kind, amount] = owed ? ['spent', `갚을 돈 ${won(owed)}`] : frozen ? ['frozen', `묶임 ${won(left)}`] : left ? ['', won(left)] : ['taken', `되찾아 감 ${won(taken)}`];
@@ -417,7 +421,9 @@ async function refresh() {
   const turn = ++asked;
   await follow();
   const { id } = state;
-  const [view, all, wallet] = await Promise.all([id && api('GET', payout('')), id && api('GET', `/demo/people/${id}`), api('GET', `/wallets/${MINJI}`)]);
+  // 지급을 먼저 읽는다. 한꺼번에 물으면 그림을 더 먼저 읽을 때가 있어서, 다 끝났다는 제목 아래에 덜 끝난 그림이 붙는다.
+  const view = id && await api('GET', payout(''));
+  const [all, wallet] = await Promise.all([id && api('GET', `/demo/people/${id}`), api('GET', `/wallets/${MINJI}`)]);
   const uploaded = view?.rosters.at(-1);
   // 화면을 새로 열었거나, 풀었다가 다시 멈춰서 그사이 돈이 더 나갔거나, 취소한 돈이 돌아왔으면 올려 둔 명단을 다시 살펴본다.
   const checking = uploaded && !uploaded.appliedAt && view.holds.length > 0 && `${view.id}/${uploaded.no}/${view.holds.at(-1)?.id}/${view.gone}`;

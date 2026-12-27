@@ -103,10 +103,8 @@ async function follow() {
   if (state.id === null && last > state.over) state.id = last;
 }
 
-/** 명단을 올리면 서버가 바로 살펴보고 답한다. */
-async function look(roster) {
-  Object.assign(state, { checked: await api('POST', payout('/rosters?by=%EB%8B%B4%EB%8B%B9%EC%9E%90'), roster), checkedAt: null });
-}
+/** 올리기만 한다. 올린 명단은 refresh()가 살펴본다. 함께 온 답을 쓰면, 그사이에 취소한 돈이 돌아왔을 때 옛 금액이 남는다. */
+const send = roster => api('POST', payout('/rosters?by=%EB%8B%B4%EB%8B%B9%EC%9E%90'), roster);
 
 const does = {
   async upload() {
@@ -114,14 +112,14 @@ const does = {
     await follow();
     if (state.id !== mine) return; // 다른 화면에서 막 시작했다. 하나 더 만들지 않고 그것을 본다.
     state.id ??= (await api('POST', '/payouts', PLAN)).id;
-    await look(WRONG());
+    await send(WRONG());
   },
   approve: () => api('POST', payout(`/rosters/${lastRoster()}/apply`), { by: '승인자' }),
   async ten() { state.ten = await api('POST', payout('/sample')); },
   start: () => api('POST', payout('/release'), { by: '승인자', holds: ids(state.view.holds) }),
   stop: () => api('POST', payout('/holds'), { reason: '재구매 고객이 받았다', by: STOPPER }),
   release: () => api('POST', payout('/release'), { by: '승인자', holds: ids(stops()) }),
-  fix: () => look(FIXED()),
+  fix: () => send(FIXED()),
   apply: () => api('POST', payout(`/rosters/${lastRoster()}/apply`), { by: '승인자', holds: ids(stops()) }),
   async check() { state.proof = await api('GET', '/check'); },
   async again() { Object.assign(state, { id: null, over: state.id, view: null, people: null, ten: null, checked: null, proof: null }); },
@@ -430,11 +428,10 @@ async function refresh(again = false) {
   // 지급을 읽고 나서 그림을 읽기 전에 다 끝났으면 모두 한 번 더 읽는다. 그대로 그리면 다 끝난 그림 위에 되찾고 있다는 제목이 0.5초쯤 남는다.
   if (!again && view?.unsettled && !all.includes('3') && !right.some(person => all[person] === '0')) return refresh(true);
   const uploaded = view?.rosters.at(-1);
-  // 화면을 새로 열었거나, 풀었다가 다시 멈춰서 그사이 돈이 더 나갔거나, 취소한 돈이 돌아왔으면 올려 둔 명단을 다시 살펴본다.
+  // 올려 둔 명단을 살펴본다. 풀었다가 다시 멈춰서 그사이 돈이 더 나갔거나, 취소한 돈이 돌아왔으면 다시 살펴본다.
   const checking = uploaded && !uploaded.appliedAt && view.holds.length > 0 && `${view.id}/${uploaded.no}/${view.holds.at(-1)?.id}/${view.gone}`;
   if (checking && state.checkedAt !== checking) {
-    const justNow = state.checkedAt === null && state.checked?.no === uploaded.no;
-    if (!justNow) state.checked = await api('GET', payout(`/rosters/${uploaded.no}`));
+    state.checked = await api('GET', payout(`/rosters/${uploaded.no}`));
     state.checkedAt = checking;
   }
   if (turn < drawn || state.id !== id) return;

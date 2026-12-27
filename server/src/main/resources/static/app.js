@@ -266,14 +266,17 @@ for (const button of [$('go'), $('other')]) {
     $('answer').textContent = '';
     write('news', '');
     drawDesk();
+    let read = true;
     try {
       await does[button.dataset.does]();
-      await refresh();
+      read = await refresh().then(() => true, () => false);
     } catch (error) {
       state.error = error.message;
     }
     state.busy = false;
     drawDesk();
+    // 누른 일은 됐다. 읽기만 실패한 것을 누른 일이 실패한 것처럼 적지 않는다.
+    if (!read) unread();
     // 자판으로 누르는 사람이 바뀐 버튼을 이어서 누르지 않고 할 말부터 읽게 한다.
     if ([button, document.body].includes(document.activeElement)) $('say').focus();
   });
@@ -445,14 +448,18 @@ async function refresh(again = false) {
   drawEvents(view);
 }
 
+/** 서버를 다시 켜는 중일 수 있다. 버튼은 그대로 둔다. */
+function unread() {
+  const title = '서버에서 읽어 오지 못했습니다';
+  tell(title, '다시 묻고 있습니다. 보이는 숫자는 마지막에 읽은 것입니다.');
+  news('down', title);
+}
+
 async function poll() {
   try {
     await Promise.all([refresh(), api('GET', '/demo/deeds').then(drawDeeds)]);
   } catch {
-    // 서버를 다시 켜는 중일 수 있다. 버튼은 그대로 둔다.
-    const title = '서버에서 읽어 오지 못했습니다';
-    tell(title, '다시 묻고 있습니다. 보이는 숫자는 마지막에 읽은 것입니다.');
-    news('down', title);
+    unread();
   }
   setTimeout(poll, POLL_MS);
 }

@@ -417,13 +417,15 @@ function drawEvents(view) {
 // 답은 물은 차례대로 오지 않는다. 늦게 온 옛 답을 그리면 화면이 앞 단계로 돌아간다.
 let asked = 0, drawn = 0;
 
-async function refresh() {
+async function refresh(again = false) {
   const turn = ++asked;
   await follow();
   const { id } = state;
   // 지급을 먼저 읽는다. 한꺼번에 물으면 그림을 더 먼저 읽을 때가 있어서, 다 끝났다는 제목 아래에 덜 끝난 그림이 붙는다.
   const view = id && await api('GET', payout(''));
   const [all, wallet] = await Promise.all([id && api('GET', `/demo/people/${id}`), api('GET', `/wallets/${MINJI}`)]);
+  // 지급을 읽고 나서 그림을 읽기 전에 다 끝났으면 모두 한 번 더 읽는다. 그대로 그리면 다 끝난 그림 위에 되찾고 있다는 제목이 0.5초쯤 남는다.
+  if (!again && view?.unsettled && !all.includes('3') && !right.some(person => all[person] === '0')) return refresh(true);
   const uploaded = view?.rosters.at(-1);
   // 화면을 새로 열었거나, 풀었다가 다시 멈춰서 그사이 돈이 더 나갔거나, 취소한 돈이 돌아왔으면 올려 둔 명단을 다시 살펴본다.
   const checking = uploaded && !uploaded.appliedAt && view.holds.length > 0 && `${view.id}/${uploaded.no}/${view.holds.at(-1)?.id}/${view.gone}`;

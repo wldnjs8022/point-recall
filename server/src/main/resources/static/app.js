@@ -437,7 +437,7 @@ async function refresh(again = false) {
   if (turn < drawn || state.id !== id) return;
   drawn = turn;
   Object.assign(state, { view: view || null, people: all || null });
-  // 처음 10명도 그렇다. 이미 줬으면 누구에게 줬는지만 다시 알려 준다.
+  // 화면을 새로 열었거나 다른 창에서 줬으면 처음 10명이 누구인지 모른다. 이미 줬으므로, 물으면 누구에게 줬는지만 알려 준다.
   if (!state.ten && stage() === 'ten') state.ten = await api('POST', payout('/sample'));
   drawCrowd();
   drawDesk();

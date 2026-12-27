@@ -103,10 +103,8 @@ async function follow() {
   if (state.id === null && last > state.over) state.id = last;
 }
 
-/** 명단을 올리면 서버가 바로 살펴보고 답한다. */
-async function look(roster) {
-  Object.assign(state, { checked: await api('POST', payout('/rosters?by=%EB%8B%B4%EB%8B%B9%EC%9E%90'), roster), checkedAt: null });
-}
+/** 올리기만 한다. 올린 명단은 refresh()가 살펴본다. 함께 온 답을 쓰면, 그사이에 취소한 돈이 돌아왔을 때 옛 금액이 남는다. */
+const send = roster => api('POST', payout('/rosters?by=%EB%8B%B4%EB%8B%B9%EC%9E%90'), roster);
 
 const does = {
   async upload() {
@@ -114,14 +112,14 @@ const does = {
     await follow();
     if (state.id !== mine) return; // 다른 화면에서 막 시작했다. 하나 더 만들지 않고 그것을 본다.
     state.id ??= (await api('POST', '/payouts', PLAN)).id;
-    await look(WRONG());
+    await send(WRONG());
   },
   approve: () => api('POST', payout(`/rosters/${lastRoster()}/apply`), { by: '승인자' }),
   async ten() { state.ten = await api('POST', payout('/sample')); },
   start: () => api('POST', payout('/release'), { by: '승인자', holds: ids(state.view.holds) }),
   stop: () => api('POST', payout('/holds'), { reason: '재구매 고객이 받았다', by: STOPPER }),
   release: () => api('POST', payout('/release'), { by: '승인자', holds: ids(stops()) }),
-  fix: () => look(FIXED()),
+  fix: () => send(FIXED()),
   apply: () => api('POST', payout(`/rosters/${lastRoster()}/apply`), { by: '승인자', holds: ids(stops()) }),
   async check() { state.proof = await api('GET', '/check'); },
   async again() { Object.assign(state, { id: null, over: state.id, view: null, people: null, ten: null, checked: null, proof: null }); },
@@ -266,14 +264,17 @@ for (const button of [$('go'), $('other')]) {
     $('answer').textContent = '';
     write('news', '');
     drawDesk();
+    let read = true;
     try {
       await does[button.dataset.does]();
-      await refresh();
+      read = await refresh().then(() => true, () => false);
     } catch (error) {
       state.error = error.message;
     }
     state.busy = false;
     drawDesk();
+    // 누른 일은 됐다. 읽기만 실패한 것을 누른 일이 실패한 것처럼 적지 않는다.
+    if (!read) unread();
     // 자판으로 누르는 사람이 바뀐 버튼을 이어서 누르지 않고 할 말부터 읽게 한다.
     if ([button, document.body].includes(document.activeElement)) $('say').focus();
   });
@@ -417,25 +418,26 @@ function drawEvents(view) {
 // 답은 물은 차례대로 오지 않는다. 늦게 온 옛 답을 그리면 화면이 앞 단계로 돌아간다.
 let asked = 0, drawn = 0;
 
-async function refresh() {
+async function refresh(again = false) {
   const turn = ++asked;
   await follow();
   const { id } = state;
   // 지급을 먼저 읽는다. 한꺼번에 물으면 그림을 더 먼저 읽을 때가 있어서, 다 끝났다는 제목 아래에 덜 끝난 그림이 붙는다.
   const view = id && await api('GET', payout(''));
   const [all, wallet] = await Promise.all([id && api('GET', `/demo/people/${id}`), api('GET', `/wallets/${MINJI}`)]);
+  // 지급을 읽고 나서 그림을 읽기 전에 다 끝났으면 모두 한 번 더 읽는다. 그대로 그리면 다 끝난 그림 위에 되찾고 있다는 제목이 0.5초쯤 남는다.
+  if (!again && view?.unsettled && !all.includes('3') && !right.some(person => all[person] === '0')) return refresh(true);
   const uploaded = view?.rosters.at(-1);
-  // 화면을 새로 열었거나, 풀었다가 다시 멈춰서 그사이 돈이 더 나갔거나, 취소한 돈이 돌아왔으면 올려 둔 명단을 다시 살펴본다.
+  // 올려 둔 명단을 살펴본다. 풀었다가 다시 멈춰서 그사이 돈이 더 나갔거나, 취소한 돈이 돌아왔으면 다시 살펴본다.
   const checking = uploaded && !uploaded.appliedAt && view.holds.length > 0 && `${view.id}/${uploaded.no}/${view.holds.at(-1)?.id}/${view.gone}`;
   if (checking && state.checkedAt !== checking) {
-    const justNow = state.checkedAt === null && state.checked?.no === uploaded.no;
-    if (!justNow) state.checked = await api('GET', payout(`/rosters/${uploaded.no}`));
+    state.checked = await api('GET', payout(`/rosters/${uploaded.no}`));
     state.checkedAt = checking;
   }
   if (turn < drawn || state.id !== id) return;
   drawn = turn;
   Object.assign(state, { view: view || null, people: all || null });
-  // 처음 10명도 그렇다. 이미 줬으면 누구에게 줬는지만 다시 알려 준다.
+  // 화면을 새로 열었거나 다른 창에서 줬으면 처음 10명이 누구인지 모른다. 이미 줬으므로, 물으면 누구에게 줬는지만 알려 준다.
   if (!state.ten && stage() === 'ten') state.ten = await api('POST', payout('/sample'));
   drawCrowd();
   drawDesk();
@@ -443,14 +445,18 @@ async function refresh() {
   drawEvents(view);
 }
 
+/** 서버를 다시 켜는 중일 수 있다. 버튼은 그대로 둔다. */
+function unread() {
+  const title = '서버에서 읽어 오지 못했습니다';
+  tell(title, '다시 묻고 있습니다. 보이는 숫자는 마지막에 읽은 것입니다.');
+  news('down', title);
+}
+
 async function poll() {
   try {
     await Promise.all([refresh(), api('GET', '/demo/deeds').then(drawDeeds)]);
   } catch {
-    // 서버를 다시 켜는 중일 수 있다. 버튼은 그대로 둔다.
-    const title = '서버에서 읽어 오지 못했습니다';
-    tell(title, '다시 묻고 있습니다. 보이는 숫자는 마지막에 읽은 것입니다.');
-    news('down', title);
+    unread();
   }
   setTimeout(poll, POLL_MS);
 }
